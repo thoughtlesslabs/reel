@@ -371,19 +371,19 @@ test "watch_once captures creates, edits, deletes and skips ignored or binary fi
         let huge = Vec.filled(530_000, 'a')
         std.sys.Fs.write("/wrepo/huge.txt", huge)?
 
-        // Pass 1: captures only the 2 valid text files
+        // Pass 1: captures only the 2 valid text files (plus 1 atomic watch batch clip)
         let p1 = watch_once("/wrepo", 0, "blackbox")?
         assert p1.scanned == 2
         assert p1.changed == 2
         assert p1.frames_recorded == 2
-        assert p1.latest_frame == 2
+        assert p1.latest_frame == 3
 
         // Pass 2 (no disk changes): completely idempotent
         let p2 = watch_once("/wrepo", 0, "blackbox")?
         assert p2.scanned == 2
         assert p2.changed == 0
         assert p2.frames_recorded == 0
-        assert p2.latest_frame == 2
+        assert p2.latest_frame == 3
 
         // Modify src/app.blood and delete README.md
         std.sys.Fs.write("/wrepo/src/app.blood", std.bytes.of_str("pub fn v() -> u64 { 2 }\n"))?
@@ -450,4 +450,133 @@ test "restore rewinds workspace on disk and records reversible intent plus MCP t
         assert std.sys.Fs.read_text("/rrepo/pkg/core.blood")? == "pub fn status() -> str { \"good\" }\n"
     }
 }
+
+test "auto-init blocks OS/home roots and works with zero Git or VCS in any folder" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        // OS root /tmp and direct user home /home/alice must NEVER be polluted with .reel/
+        std.sys.Fs.make_dir_all("/tmp")?
+        std.sys.Fs.write("/tmp/random.txt", std.bytes.of_str("tmp\n"))?
+        let noop_tmp = watch_once_auto("/tmp", 0, "pre-tool", true)?
+        assert noop_tmp.auto_initialized == false
+        assert noop_tmp.frames_recorded == 0
+        assert is_initialized("/tmp") == false
+
+        std.sys.Fs.make_dir_all("/home/alice")?
+        let noop_home = watch_once_auto("/home/alice", 0, "pre-tool", true)?
+        assert noop_home.auto_initialized == false
+        assert is_initialized("/home/alice") == false
+
+        // Plain folder with ZERO .git, ZERO manifest, ZERO VCS at all: auto-inits and protects files!
+        std.sys.Fs.make_dir_all("/home/alice/my-no-git-idea/src")?
+        std.sys.Fs.write("/home/alice/my-no-git-idea/src/app.py", std.bytes.of_str("print('precious')\n"))?
+        std.sys.Fs.write("/home/alice/my-no-git-idea/src/db.py", std.bytes.of_str("DB = 'prod'\n"))?
+        std.sys.Fs.write("/home/alice/my-no-git-idea/README.txt", std.bytes.of_str("no git here\n"))?
+
+        // 1. PreToolUse captures all 3 files BEFORE rogue command runs
+        let p1 = watch_once_auto("/home/alice/my-no-git-idea", 0, "pre-tool", true)?
+        assert p1.auto_initialized == true
+        assert p1.frames_recorded == 3
+        assert is_initialized("/home/alice/my-no-git-idea") == true
+
+        // 2. Rogue agent wipes the entire src/ folder (and crashes / Ctrl-C before PostToolUse even runs!)
+        std.sys.Fs.remove_tree("/home/alice/my-no-git-idea/src")?
+        assert (try std.sys.Fs.exists("/home/alice/my-no-git-idea/src/app.py")) is .Ok(false)
+        assert (try std.sys.Fs.exists("/home/alice/my-no-git-idea/src/db.py")) is .Ok(false)
+
+        // 3. Human runs ONE `reel undo` -> captures the uncaptured damage & restores ALL deleted files atomically!
+        let u = undo("/home/alice/my-no-git-idea", 0, 1)?
+        assert u.files_written == 3
+        assert std.sys.Fs.read_text("/home/alice/my-no-git-idea/src/app.py")? == "print('precious')\n"
+        assert std.sys.Fs.read_text("/home/alice/my-no-git-idea/src/db.py")? == "DB = 'prod'\n"
+        assert std.sys.Fs.read_text("/home/alice/my-no-git-idea/README.txt")? == "no git here\n"
+
+        // 4. Also works with non-Git VCS like Jujutsu (.jj) without ever recording .jj internals
+        std.sys.Fs.make_dir_all("/home/alice/jj-proj/.jj")?
+        std.sys.Fs.write("/home/alice/jj-proj/.jj/internal", std.bytes.of_str("secret-jj\n"))?
+        std.sys.Fs.write("/home/alice/jj-proj/lib.rs", std.bytes.of_str("pub fn hi() {}\n"))?
+        let jj_p = watch_once_auto("/home/alice/jj-proj", 0, "pre-tool", true)?
+        assert jj_p.auto_initialized == true
+        assert jj_p.scanned == 1
+        assert jj_p.frames_recorded == 1
+    }
+}
+
+test "undo steps back across iframes, cleans up created files, and stays idempotent with watch_once" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        // Keyframe every 2 edits so an auto-emitted I-frame sits right after frame #2
+        let _ = init("/urepo", 2)?
+        std.sys.Fs.write("/urepo/main.ts", std.bytes.of_str("v1\n"))?
+        let p1 = watch_once("/urepo", 1, "human")?
+        assert p1.latest_frame == 1
+
+        std.sys.Fs.write("/urepo/main.ts", std.bytes.of_str("v2\n"))?
+        let p2 = watch_once("/urepo", 1, "agent")?
+        assert p2.frames_recorded == 1
+
+        std.sys.Fs.write("/urepo/rogue.ts", std.bytes.of_str("bad file\n"))?
+        let p3 = watch_once("/urepo", 1, "agent")?
+        assert p3.frames_recorded == 1
+
+        // 1st undo: removes rogue.ts, restores main.ts == v2, drops rogue frame non-destructively
+        let u1 = undo("/urepo", 0, 1)?
+        assert u1.restored_frame == 2
+        assert u1.files_written == 1
+        assert u1.files_removed == 1
+        assert std.sys.Fs.read_text("/urepo/main.ts")? == "v2\n"
+        assert (try std.sys.Fs.exists("/urepo/rogue.ts")) is .Ok(false)
+
+        // Running watch_once right after undo must see 0 changes (no spurious ping-pong!)
+        let idle = watch_once("/urepo", 1, "watcher")?
+        assert idle.changed == 0
+        assert idle.frames_recorded == 0
+
+        // 2nd consecutive undo: skips the dropped frames and steps back to v1!
+        let u2 = undo("/urepo", 0, 1)?
+        assert u2.restored_frame == 1
+        assert std.sys.Fs.read_text("/urepo/main.ts")? == "v1\n"
+
+        // Everything is still recoverable on Raw Tape!
+        let raw_sc = scrub("/urepo", p3.latest_frame, true)?
+        assert file_content(raw_sc.files.view_of(), "rogue.ts") == "bad file\n"
+    }
+}
+
+test "last-green jumps directly to latest passing verify frame and works over MCP" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let _ = init("/grepo", 16)?
+        std.sys.Fs.write("/grepo/auth.ts", std.bytes.of_str("export const ok = true\n"))?
+        let _ = watch_once("/grepo", 1, "human")?
+        let v_pass = record_verify("/grepo", 1, "ci", "pass", "npm test", "12/12 passing", 30)?
+
+        // Agent breaks auth.ts and adds junk file + failing verify
+        std.sys.Fs.write("/grepo/auth.ts", std.bytes.of_str("export const ok = false\n"))?
+        std.sys.Fs.write("/grepo/junk.ts", std.bytes.of_str("oops\n"))?
+        let _ = watch_once("/grepo", 1, "agent")?
+        let _ = record_verify("/grepo", 1, "ci", "fail", "npm test", "auth failed", 20)?
+
+        let lg = last_green("/grepo", 0)?
+        assert lg.restored_frame == v_pass.frame_id
+        assert lg.files_written == 1
+        assert lg.files_removed == 1
+        assert lg.dropped_from == v_pass.frame_id + 1
+        assert std.sys.Fs.read_text("/grepo/auth.ts")? == "export const ok = true\n"
+        assert (try std.sys.Fs.exists("/grepo/junk.ts")) is .Ok(false)
+
+        // Verify MCP exposes reel_undo & reel_last_green
+        let r_list = reel.mcp.handle_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}", "/grepo")
+        assert r_list is .Some(s) && s.contains("\"reel_undo\"") && s.contains("\"reel_last_green\"")
+
+        // Break again and invoke reel_last_green over MCP
+        std.sys.Fs.write("/grepo/auth.ts", std.bytes.of_str("broken again\n"))?
+        let _ = watch_once("/grepo", 1, "agent")?
+        let r_lg = reel.mcp.handle_line(
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"reel_last_green\",\"arguments\":{}}}",
+            "/grepo",
+        )
+        assert r_lg is .Some(s) && s.contains("\\\"restored_frame\\\":${v_pass.frame_id}")
+        assert std.sys.Fs.read_text("/grepo/auth.ts")? == "export const ok = true\n"
+    }
+}
+
+
 

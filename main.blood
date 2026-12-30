@@ -61,8 +61,10 @@ COMMANDS:
   cut recover     --from N --to N [--track N] [--reason TEXT] [--repo DIR] [--json]
   cut cherry-pick --from N --to N [--track N] [--reason TEXT] [--repo DIR] [--json]
   publish         --out PATH [--no-redact] [--repo DIR] [--json]
-  watch           [--repo DIR] [--interval-ms N] [--once] [--track N] [--actor ACTOR] [--json]
+  watch           [--repo DIR] [--interval-ms N] [--once] [--auto-init] [--track N] [--actor ACTOR] [--json]
   restore         --frame N [--include-dropped] [--repo DIR] [--json]
+  undo            [N] [--steps N] [--track N] [--repo DIR] [--json]
+  last-green      [--track N] [--repo DIR] [--json]
   git-export      --target DIR [--track N] [--repo DIR] [--json]
   git-import      --source DIR [--repo DIR] [--json]
   bench           [--frames N] [--keyframe-interval N] [--compare-git] [--json]
@@ -329,14 +331,16 @@ priv fn dispatch(args: [str]) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.
         let tid = flag_u64(args, "--track", 0)
         let actor = flag_str(args, "--actor", "watcher")
         let interval_ms = flag_u64(args, "--interval-ms", 500)
+        let auto_init = has_flag(args, "--auto-init")
         if has_flag(args, "--once") {
-            let res = reel.engine.watch_once(repo, tid, actor)?
+            let res = reel.engine.watch_once_auto(repo, tid, actor, auto_init)?
             if as_json {
                 return "${std.json.encode(res)}\n"
             }
-            return "Watched $repo: scanned=${res.scanned}, changed=${res.changed}, frames_recorded=${res.frames_recorded}, latest_frame=#${res.latest_frame}\n"
+            let init_note = if res.auto_initialized { " (auto-initialized .reel/)" } else { "" }
+            return "Watched $repo$init_note: scanned=${res.scanned}, changed=${res.changed}, frames_recorded=${res.frames_recorded}, latest_frame=#${res.latest_frame}\n"
         }
-        reel.engine.watch_loop(repo, tid, actor, interval_ms)?
+        reel.engine.watch_loop_auto(repo, tid, actor, interval_ms, auto_init)?
         return ""
     }
 
@@ -350,7 +354,46 @@ priv fn dispatch(args: [str]) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.
         if as_json {
             return "${std.json.encode(res)}\n"
         }
-        return "Restored ${res.files_written} files to disk from frame #${res.restored_frame}\n"
+        let rm_note = if res.files_removed > 0 { ", ${res.files_removed} removed" } else { "" }
+        return "Restored ${res.files_written} files$rm_note to disk from frame #${res.restored_frame}\n"
+    }
+
+    if cmd == "undo" {
+        let tid = flag_u64(args, "--track", 0)
+        let steps = flag_u64(args, "--steps", 0)
+        if steps == 0 && args.len() > 1 && !args[1].starts_with("-") {
+            let parsed: Option<u64> = try std.num.parse_u64(args[1])
+            steps = parsed ?? 1
+        }
+        if steps == 0 {
+            steps = 1
+        }
+        let res = reel.engine.undo(repo, tid, steps)?
+        if as_json {
+            return "${std.json.encode(res)}\n"
+        }
+        let rm_note = if res.files_removed > 0 { ", ${res.files_removed} removed" } else { "" }
+        let drop_note = if res.dropped_to >= res.dropped_from && res.dropped_from > 0 {
+            " (dropped #${res.dropped_from}..#${res.dropped_to}; recover with `reel cut recover --from ${res.dropped_from} --to ${res.dropped_to}`)"
+        } else {
+            ""
+        }
+        return "Undid ${res.steps} step(s) on track ${res.track_id}: #${res.from_frame} -> #${res.restored_frame} (${res.files_written} written$rm_note)$drop_note\n"
+    }
+
+    if cmd == "last-green" {
+        let tid = flag_u64(args, "--track", 0)
+        let res = reel.engine.last_green(repo, tid)?
+        if as_json {
+            return "${std.json.encode(res)}\n"
+        }
+        let rm_note = if res.files_removed > 0 { ", ${res.files_removed} removed" } else { "" }
+        let drop_note = if res.dropped_to >= res.dropped_from && res.dropped_from > 0 {
+            " (dropped #${res.dropped_from}..#${res.dropped_to}; recover with `reel cut recover --from ${res.dropped_from} --to ${res.dropped_to}`)"
+        } else {
+            ""
+        }
+        return "Restored to last green frame #${res.restored_frame} (${res.reason}) on track ${res.track_id}: ${res.files_written} written$rm_note$drop_note\n"
     }
 
     if cmd == "mcp" {

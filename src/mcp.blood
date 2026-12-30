@@ -199,8 +199,8 @@ priv fn tools_list_result() -> str {
         write_tool_def(
             mut a,
             "reel_snapshot",
-            "Run a single-pass black-box disk scan capturing all created, modified, or deleted workspace files as Reel frames",
-            "{\"repo\":{\"type\":\"string\"},\"track_id\":{\"type\":\"integer\"},\"actor\":{\"type\":\"string\"}}",
+            "Run a single-pass black-box disk scan capturing all created, modified, or deleted workspace files as Reel frames (auto-initializes inside project roots by default)",
+            "{\"repo\":{\"type\":\"string\"},\"track_id\":{\"type\":\"integer\"},\"actor\":{\"type\":\"string\"},\"auto_init\":{\"type\":\"boolean\"}}",
             "[]",
         )
         write_tool_def(
@@ -209,6 +209,20 @@ priv fn tools_list_result() -> str {
             "Restore workspace files on disk back to any historical frame_id and record a reversible restore intent",
             "{\"repo\":{\"type\":\"string\"},\"frame_id\":{\"type\":\"integer\"},\"include_dropped\":{\"type\":\"boolean\"}}",
             "[\"frame_id\"]",
+        )
+        write_tool_def(
+            mut a,
+            "reel_undo",
+            "Step back N active edit frames on a track, restore files on disk, and non-destructively drop undone frames (recoverable from Raw Tape)",
+            "{\"repo\":{\"type\":\"string\"},\"track_id\":{\"type\":\"integer\"},\"steps\":{\"type\":\"integer\"}}",
+            "[]",
+        )
+        write_tool_def(
+            mut a,
+            "reel_last_green",
+            "Jump straight back to the latest passing verify frame on a track, restore files on disk, and non-destructively drop frames after it",
+            "{\"repo\":{\"type\":\"string\"},\"track_id\":{\"type\":\"integer\"}}",
+            "[]",
         )
     }
     w.end_object()
@@ -221,6 +235,10 @@ priv fn dispatch_tool(
     default_repo: str,
 ) -> str needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
     let repo = get_str_arg(args, "repo", default_repo)
+    // Seamless zero-init inside recognized project roots (.git, package.json, Cargo.toml, etc.)
+    if name != "reel_init" && name != "reel_snapshot" {
+        let _ = reel.engine.ensure_initialized(repo, true)?
+    }
     match name {
         "reel_init" => {
             let k = get_u64_arg(args, "keyframe_interval", 128)
@@ -324,12 +342,22 @@ priv fn dispatch_tool(
         "reel_snapshot" => {
             let tid = get_u64_arg(args, "track_id", 0)
             let actor = get_str_arg(args, "actor", "watcher")
-            std.json.encode(reel.engine.watch_once(repo, tid, actor)?)
+            let auto_init = get_bool_arg(args, "auto_init", true)
+            std.json.encode(reel.engine.watch_once_auto(repo, tid, actor, auto_init)?)
         },
         "reel_restore" => {
             let fid = get_u64_arg(args, "frame_id", 0)
             let inc = get_bool_arg(args, "include_dropped", false)
             std.json.encode(reel.engine.restore(repo, fid, inc)?)
+        },
+        "reel_undo" => {
+            let tid = get_u64_arg(args, "track_id", 0)
+            let steps = get_u64_arg(args, "steps", 1)
+            std.json.encode(reel.engine.undo(repo, tid, steps)?)
+        },
+        "reel_last_green" => {
+            let tid = get_u64_arg(args, "track_id", 0)
+            std.json.encode(reel.engine.last_green(repo, tid)?)
         },
         _ => fail reel.model.ReelError.NotFound { what: "unknown tool '$name'" },
     }

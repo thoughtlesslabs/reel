@@ -9,22 +9,24 @@
     }
   },
   "hooks": {
-    "PostToolUse": [
+    "PreToolUse": [
       {
-        "matcher": "Edit|Write|MultiEdit",
+        "matcher": "Edit|Write|MultiEdit|Bash",
         "hooks": [
           {
             "type": "command",
-            "command": "reel watch --once --actor claude-code >/dev/null 2>&1 || true"
+            "command": "reel watch --once --auto-init --actor pre-tool >/dev/null 2>&1 || true"
           }
         ]
-      },
+      }
+    ],
+    "PostToolUse": [
       {
-        "matcher": "Bash",
+        "matcher": "Edit|Write|MultiEdit|Bash",
         "hooks": [
           {
             "type": "command",
-            "command": "reel watch --once --actor claude-code >/dev/null 2>&1 || true"
+            "command": "reel watch --once --auto-init --actor claude-code >/dev/null 2>&1 || true"
           }
         ]
       }

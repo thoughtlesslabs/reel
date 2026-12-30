@@ -88,7 +88,23 @@ if [ -f "$SKILL_SRC" ]; then
   fi
 fi
 
-# 5. PATH instructions & next-step harness commands
+# 5. Add .reel/ to global gitignore once so auto-init never pollutes `git status`
+if command -v git >/dev/null 2>&1; then
+  GIT_EXCLUDES="$(git config --global --path core.excludesFile 2>/dev/null || true)"
+  if [ -z "$GIT_EXCLUDES" ]; then
+    GIT_EXCLUDES="${XDG_CONFIG_HOME:-$HOME/.config}/git/ignore"
+    mkdir -p "$(dirname "$GIT_EXCLUDES")"
+    git config --global core.excludesFile "$GIT_EXCLUDES" 2>/dev/null || true
+  else
+    mkdir -p "$(dirname "$GIT_EXCLUDES")"
+  fi
+  if [ ! -f "$GIT_EXCLUDES" ] || ! grep -qxF '.reel/' "$GIT_EXCLUDES" 2>/dev/null; then
+    printf '\n# Reel local causal flight recorder\n.reel/\n' >> "$GIT_EXCLUDES"
+    printf '==> Added .reel/ to global gitignore -> %s\n' "$GIT_EXCLUDES"
+  fi
+fi
+
+# 6. PATH instructions & next-step harness commands
 printf '\n\033[1;32mReel is ready.\033[0m\n\n'
 case ":${PATH}:" in
   *":${REEL_BIN}:"*) ;;
@@ -98,14 +114,14 @@ case ":${PATH}:" in
     ;;
 esac
 
-printf 'Quick start in any Git repository (set-and-forget black box):\n'
-printf '  reel init                                # Initialize .reel/ Raw Tape + Cut Layer\n'
-printf '  reel watch &                             # Auto-record every disk change silently\n'
-printf '  reel restore --frame <N>                 # Panic-button rewind if an agent goes rogue\n'
+printf 'Quick start (install once, works automatically across all projects):\n'
+printf '  reel watch --once --auto-init            # Auto-init .reel/ inside any project root & capture\n'
+printf '  reel undo                                # Step back 1 edit (or `reel undo 3`, 100%% recoverable)\n'
+printf '  reel last-green                          # Jump straight back to the last passing test frame\n'
 printf '  reel bisect                              # O(1) jump to breaking frame + intent\n'
 printf '  reel git-export --target ./clean-repo    # Compile clean Cut Layer to Git commits\n\n'
 
-printf 'Connect any AI harness via native stdio MCP (`reel mcp`):\n'
+printf 'Connect any AI harness once globally via native stdio MCP (`reel mcp`):\n'
 printf '  OpenCode    -> %s/integrations/opencode/opencode.json\n' "$REEL_SRC"
 printf '  T3 Code     -> %s/integrations/t3code/mcp.json\n' "$REEL_SRC"
 printf '  Claude Code -> %s/integrations/claude-code/settings.json\n' "$REEL_SRC"

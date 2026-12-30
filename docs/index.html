@@ -813,7 +813,7 @@
       </p>
 
       <p class="hero-note">
-        <strong>zero migration.</strong> keep GitHub, PRs, and CI. run <code>reel watch &amp;</code> once so you never lose work even when an agent goes completely off the rails.
+        <strong>zero migration.</strong> keep GitHub, PRs, and CI. install once globally — auto-records inside every project so <code>reel undo</code> and <code>reel last-green</code> always have your back.
       </p>
 
       <div class="tabs" role="tablist" aria-label="Install mode">
@@ -1105,30 +1105,30 @@
     <section id="harnesses" class="band">
       <div class="rail">
         <h2>set &amp; forget</h2>
-        <p>works silently underneath any editor or agent, or directly over native stdio MCP.</p>
-        <p>one 1.4 MB binary. 18 MCP tools. zero Node or Python runtime required.</p>
+        <p>install once globally. works with Git, Jujutsu, Mercurial, SVN — or no VCS at all.</p>
+        <p>one 1.4 MB binary. 20 MCP tools. zero Node, Python, or background daemon required.</p>
       </div>
       <div class="body">
         <div class="layers">
           <div class="layer-item">
             <span class="layer-tag">layer 0</span>
             <div>
-              <strong>silent black box (<code>reel watch &amp;</code>)</strong>
-              <p>walks workspace files and appends deltas automatically at 3.66 MB RAM. if an agent nukes your repo in bash, run <code>reel restore --frame N</code>.</p>
+              <strong>pre- &amp; post-tool hooks (<code>--auto-init</code>)</strong>
+              <p><code>PreToolUse</code> + <code>PostToolUse</code> hooks run <code>reel watch --once --auto-init</code> <em>before</em> and after every edit or bash call — snapshotting your files before a rogue <code>rm -rf</code> can touch them, even with zero Git commits.</p>
             </div>
           </div>
           <div class="layer-item">
             <span class="layer-tag">layer 1</span>
             <div>
-              <strong>automatic harness &amp; git hooks</strong>
-              <p>Claude Code <code>PostToolUse</code> and Git <code>post-commit</code> hooks invoke <code>reel watch --once</code> automatically — zero prompt discipline required.</p>
+              <strong>instant human reflexes (<code>reel undo</code> / <code>last-green</code>)</strong>
+              <p>step back an entire multi-file sweep or rogue deletion in one <code>reel undo</code> (even after Ctrl-C), or jump straight to the last passing test with <code>reel last-green</code>.</p>
             </div>
           </div>
           <div class="layer-item">
             <span class="layer-tag">layer 2</span>
             <div>
               <strong>agent superpowers (<code>reel mcp</code>)</strong>
-              <p>when you ask an agent to fork 2 tracks, bisect a failure, or compile clean Git commits, all 18 native MCP tools share the exact same tape.</p>
+              <p>when you ask an agent to fork 2 tracks, bisect a failure, or compile clean Git commits, all 20 native MCP tools auto-init in any working folder and share the exact same tape.</p>
             </div>
           </div>
         </div>
@@ -1200,16 +1200,16 @@
         html: '<span class="cmd-line">Set up Reel from <span class="cmd-url">https://github.com/thoughtlesslabs/reel</span> and read its skill.</span>'
       },
       terminal: {
-        raw: 'curl -fsSL https://thoughtlesslabs.github.io/reel/install.sh | sh\nexport PATH="$HOME/.reel/bin:$PATH"\nreel init && reel watch &',
+        raw: 'curl -fsSL https://thoughtlesslabs.github.io/reel/install.sh | sh\nexport PATH="$HOME/.reel/bin:$PATH"\nreel watch --once --auto-init',
         html: '<span class="cmd-line">curl -fsSL <span class="cmd-url">https://thoughtlesslabs.github.io/reel/install.sh</span> | sh</span>'
             + '<span class="cmd-line">export PATH="$HOME/.reel/bin:$PATH"</span>'
-            + '<span class="cmd-line">reel init &amp;&amp; reel watch &amp;</span>'
+            + '<span class="cmd-line">reel watch --once --auto-init</span>'
       },
       watch: {
-        raw: "reel init\nreel watch &                  # silent 3.6 MB black box\nreel restore --frame 14       # instant rewind if an agent wrecks the repo",
-        html: '<span class="cmd-line">reel init</span>'
-            + '<span class="cmd-line">reel watch &amp;                  <span class="cmd-dim"># silent 3.6 MB black box</span></span>'
-            + '<span class="cmd-line">reel restore --frame 14       <span class="cmd-dim"># instant rewind if an agent wrecks the repo</span></span>'
+        raw: "reel watch --auto-init &      # optional continuous 3.6 MB black box\nreel undo                     # step back 1 edit (or `reel undo 3`)\nreel last-green               # jump straight to last passing test frame",
+        html: '<span class="cmd-line">reel watch --auto-init &amp;      <span class="cmd-dim"># optional continuous 3.6 MB black box</span></span>'
+            + '<span class="cmd-line">reel undo                     <span class="cmd-dim"># step back 1 edit (or `reel undo 3`)</span></span>'
+            + '<span class="cmd-line">reel last-green               <span class="cmd-dim"># jump straight to last passing test frame</span></span>'
       }
     };
     let activeInstall = "agent";
@@ -1241,7 +1241,7 @@
         badTag: "gone forever",
         bad: "$ git status\n  modified: 14 files (never committed)\n\n$ git checkout -- .\n  -> destroys BOTH the agent's mess\n     AND the good changes from 4 min ago.\n\nAsking the agent to \"undo\" hallucinates\nfrom a compacted context window.",
         goodTag: "1 command · lossless",
-        good: "# reel watch was silently recording at 3.6 MB RAM\n$ reel timeline --zoom causal\n  #11  human:alice   baseline green (42/42)\n  #12  agent         refactored auth (42/42)\n  #13  agent         broken sed sweep (FAIL)\n\n$ reel restore --frame 12\n  restored 14 files in 0.4 ms.\n  (even this restore is recorded & undoable)",
+        good: "# global PostToolUse hook auto-recorded every edit\n$ reel undo\n  Undid 1 step(s): #13 -> #12 (14 written, 2 removed)\n  (dropped #13..#13; 100% recoverable on Raw Tape)\n\n# or jump directly to the last green test run:\n$ reel last-green\n  Restored to last green frame #12 (npm test: 42/42)",
         verdict: "<strong>Why it beats prompting:</strong> Reel captures changes at the filesystem level even when an agent ignores MCP or forgets what it edited."
       },
       review: {
@@ -1444,7 +1444,7 @@
       opencode: '// opencode.json (repo root or ~/.config/opencode/opencode.json)\n{\n  "mcp": {\n    "reel": {\n      "type": "local",\n      "command": ["reel", "mcp"]\n    }\n  }\n}',
       t3code: '// .cursor/mcp.json or T3 Code MCP config\n{\n  "mcpServers": {\n    "reel": {\n      "command": "reel",\n      "args": ["mcp"]\n    }\n  }\n}',
       antigravity: '# Install skill & register native MCP server\nmkdir -p .agents/skills/reel\ncurl -fsSL https://raw.githubusercontent.com/thoughtlesslabs/reel/main/skills/reel/SKILL.md \\\n  -o .agents/skills/reel/SKILL.md\n# MCP command: reel mcp',
-      claude: '// .claude/settings.json (MCP + automatic PostToolUse black-box capture)\n{\n  "mcpServers": { "reel": { "command": "reel", "args": ["mcp"] } },\n  "hooks": {\n    "PostToolUse": [\n      {\n        "matcher": "Edit|Write|MultiEdit|Bash",\n        "hooks": [{ "type": "command", "command": "reel watch --once --actor claude-code || true" }]\n      }\n    ]\n  }\n}',
+      claude: '// ~/.claude/settings.json (global MCP + Pre/PostToolUse hooks — works with or without Git)\n{\n  "mcpServers": { "reel": { "command": "reel", "args": ["mcp"] } },\n  "hooks": {\n    "PreToolUse": [{\n      "matcher": "Edit|Write|MultiEdit|Bash",\n      "hooks": [{ "type": "command", "command": "reel watch --once --auto-init --actor pre-tool || true" }]\n    }],\n    "PostToolUse": [{\n      "matcher": "Edit|Write|MultiEdit|Bash",\n      "hooks": [{ "type": "command", "command": "reel watch --once --auto-init --actor claude-code || true" }]\n    }]\n  }\n}',
       codex: '# ~/.codex/config.toml\n[mcp_servers.reel]\ncommand = "reel"\nargs = ["mcp"]',
       hooks: '# Automatically mirror every human git commit onto Reel Raw Tape\n./integrations/git-hooks/install-hooks.sh'
     };

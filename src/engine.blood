@@ -1359,7 +1359,7 @@ pub const WATCH_MAX_FILE_BYTES: u64 = 524_288 // 512 KiB
 
 priv fn should_skip_dir(name: str) -> bool {
     match name {
-        ".git" | ".reel" | ".blood" | "node_modules" | "target" | "bin" | "dist" | "build" => true,
+        ".git" | ".jj" | ".hg" | ".svn" | ".sl" | ".pijul" | ".reel" | ".blood" | "node_modules" | "target" | "bin" | "dist" | "build" | ".venv" | "__pycache__" | ".next" => true,
         _ => false,
     }
 }
@@ -1520,6 +1520,7 @@ pub fn watch_once(
 
     let session = ReelSession.open(repo)?
     let frames_recorded: u64 = 0
+    let first_frame: u64 = 0
     let latest_frame: u64 = last_fid
     for item in pending {
         let (path, off, del_len, ins) = item
@@ -1529,8 +1530,31 @@ pub fn watch_once(
                 fail e
             }
         }
+        if first_frame == 0 {
+            first_frame = rf.frame_id
+        }
         frames_recorded += 1
         latest_frame = rf.frame_id
+    }
+    // Group multi-file snapshots (e.g. a rogue `rm -rf src/` or multi-file edit) as ONE atomic undo step
+    if frames_recorded > 1 {
+        let clip_f = reel.model.Frame {
+            frame_id: 0,
+            track_id: eff_track,
+            timestamp_ns: 0,
+            actor: eff_actor.clone(),
+            kind: "clip",
+            label: "watch:$eff_actor ($frames_recorded files)",
+            from_frame: first_frame,
+            to_frame: latest_frame,
+        }
+        let cf = session.record_meta_frame(move clip_f) catch {
+            e => {
+                let _ = try session.close()
+                fail e
+            }
+        }
+        latest_frame = cf.frame_id
     }
     session.close()?
 
@@ -1542,6 +1566,102 @@ pub fn watch_once(
     }
 }
 
+/// Returns true when `.reel/meta.json` exists under `repo`.
+pub fn is_initialized(repo: str) -> bool needs { std.sys.Fs } {
+    let res = try std.sys.Fs.exists(meta_path(repo))
+    match res {
+        .Ok(b) => b,
+        .Err(_) => false,
+    }
+}
+
+priv fn trim_trailing_slash(path: str) -> str {
+    let p = path.clone()
+    while p.len() > 1 && p.ends_with("/") {
+        p = p[0..(p.len() - 1)].clone()
+    }
+    p
+}
+
+/// Returns true when `repo` is a safe working directory for `--auto-init`.
+/// Works with Git, Jujutsu, Mercurial, SVN, or NO version control / NO manifest at all —
+/// only blocks OS root directories (`/`, `/tmp`, `/etc`, `/usr`, `/var`, `/opt`) and direct user home roots (`/home/<user>`, `/Users/<user>`, `/root`).
+pub fn is_safe_auto_init_dir(repo: str) -> bool needs { std.sys.Fs } {
+    if is_initialized(repo) {
+        return true
+    }
+    let resolved = match (try std.sys.Fs.resolve(repo)) {
+        .Ok(r) => trim_trailing_slash(r),
+        .Err(_) => trim_trailing_slash(repo),
+    }
+    if resolved.len() == 0 {
+        return false
+    }
+    match resolved {
+        "/" | "/tmp" | "/var/tmp" | "/etc" | "/usr" | "/bin" | "/sbin" | "/opt" | "/var" | "/home" | "/Users" | "/root" => return false,
+        _ => (),
+    }
+    // Block direct user home directory (`/home/<user>` or `/Users/<user>`), while allowing any subdir inside it!
+    if resolved.starts_with("/home/") {
+        let rest = resolved[6..].clone()
+        if !rest.contains("/") {
+            return false
+        }
+    }
+    if resolved.starts_with("/Users/") {
+        let rest = resolved[7..].clone()
+        if !rest.contains("/") {
+            return false
+        }
+    }
+    true
+}
+
+/// Initializes `.reel/` automatically when missing (works with or without Git/any VCS).
+/// When `guard_system_roots` is true, silently returns `false` in OS/home root dirs instead of creating stray `.reel/` dirs.
+pub fn ensure_initialized(repo: str, guard_system_roots: bool) -> bool needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
+    if is_initialized(repo) {
+        return false
+    }
+    if guard_system_roots && !is_safe_auto_init_dir(repo) {
+        return false
+    }
+    let _ = init(repo, 128)?
+    true
+}
+
+/// Single-pass disk snapshot that optionally auto-initializes `.reel/` in any non-system working directory
+/// (works with Git, jj, hg, svn, or no VCS at all). Returns a clean no-op in OS/home root dirs.
+pub fn watch_once_auto(
+    repo: str,
+    track_id: u64,
+    actor: str,
+    auto_init: bool,
+) -> reel.model.WatchPassResult needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
+    let did_init = false
+    if auto_init && !is_initialized(repo) {
+        if !is_safe_auto_init_dir(repo) {
+            return reel.model.WatchPassResult {
+                scanned: 0,
+                changed: 0,
+                frames_recorded: 0,
+                latest_frame: 0,
+                auto_initialized: false,
+            }
+        }
+        let _ = init(repo, 128)?
+        did_init = true
+    }
+    let res = watch_once(repo, track_id, actor)?
+    reel.model.WatchPassResult {
+        scanned: res.scanned,
+        changed: res.changed,
+        frames_recorded: res.frames_recorded,
+        latest_frame: res.latest_frame,
+        auto_initialized: did_init,
+    }
+}
+
 /// Runs `watch_once` continuously as a silent background black-box daemon sleeping `interval_ms` between passes.
 pub fn watch_loop(
     repo: str,
@@ -1549,6 +1669,20 @@ pub fn watch_loop(
     actor: str,
     interval_ms: u64,
 ) needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
+    watch_loop_auto(repo, track_id, actor, interval_ms, false)?
+}
+
+/// Continuous watcher with optional project-root auto-initialization on startup.
+pub fn watch_loop_auto(
+    repo: str,
+    track_id: u64,
+    actor: str,
+    interval_ms: u64,
+    auto_init: bool,
+) needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
+    if auto_init && !is_initialized(repo) {
+        let _ = init(repo, 128)?
+    }
     let ms = if interval_ms == 0 { 500 } else { interval_ms }
     let delay = std.time.Duration { ns: (ms * 1_000_000).to_i64() }
     while true {
@@ -1557,18 +1691,25 @@ pub fn watch_loop(
     }
 }
 
-/// Human panic-button rewind: reconstructs workspace at `frame_id`, writes all files cleanly back to disk
-/// under `repo` (creating parent directories as needed), and records an `intent` frame so even the restore is reversible.
-pub fn restore(
+/// Writes `target_files` to disk under `repo` and removes any tape-tracked file present in
+/// `prev_tracked_files` that no longer exists in `target_files` (never touches untracked files).
+priv fn materialize_snapshot_to_disk(
     repo: str,
-    frame_id: u64,
-    include_dropped: bool,
-) -> reel.model.RestoreResult needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
-    let sc = scrub(repo, frame_id, include_dropped)?
+    target_files: [reel.model.SnapshotFile],
+    prev_tracked_files: [reel.model.SnapshotFile],
+) -> (u64, u64) needs { std.sys.Fs } fails { reel.model.ReelError } {
+    let target_paths: Set<str> = Set.new()
     let files_written: u64 = 0
 
-    for sf in sc.files {
+    for sf in target_files {
         let dest = std.path.join(repo, sf.path)
+        if sf.content.len() == 0 {
+            if !((try std.sys.Fs.exists(dest)) is .Ok(true)) {
+                // Skip resurrecting a deleted/empty file that is already absent on disk
+                continue
+            }
+        }
+        let _ = target_paths.insert(sf.path.clone())
         let parent_res = try std.path.parent(dest)
         if parent_res is .Ok(p) {
             if p.len() > 0 && p != "/" && p != "." {
@@ -1579,17 +1720,235 @@ pub fn restore(
         files_written += 1
     }
 
+    let files_removed: u64 = 0
+    for pf in prev_tracked_files {
+        if pf.path.len() == 0 || target_paths.contains(pf.path) {
+            continue
+        }
+        let dest = std.path.join(repo, pf.path)
+        if (try std.sys.Fs.exists(dest)) is .Ok(true) {
+            let rm_res = try std.sys.Fs.remove(dest)
+            if rm_res is .Ok(_) {
+                files_removed += 1
+            }
+        }
+    }
+
+    (files_written, files_removed)
+}
+
+/// Human panic-button rewind: reconstructs workspace at `frame_id`, writes all files cleanly back to disk
+/// under `repo` (removing tape-tracked files absent at `frame_id`), and records a reversible `intent` frame.
+pub fn restore(
+    repo: str,
+    frame_id: u64,
+    include_dropped: bool,
+) -> reel.model.RestoreResult needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
+    let meta = load_meta(repo)?
+    let sc = scrub(repo, frame_id, include_dropped)?
+
+    // Snapshot current active track head so files created *after* `frame_id` are cleaned up safely
+    let prev_files: Vec<reel.model.SnapshotFile> = []
+    if find_cursor_idx(meta.cursors.view_of(), sc.track_id) is .Some(ci) {
+        let cur_head = meta.cursors[ci].last_frame_id
+        if cur_head > 0 && cur_head != frame_id {
+            if (try scrub(repo, cur_head, false)) is .Ok(head_sc) {
+                prev_files = head_sc.files
+            }
+        }
+    }
+
+    let (files_written, files_removed) = materialize_snapshot_to_disk(repo, sc.files.view_of(), prev_files.view_of())?
+
     let _ = record_intent(
         repo,
         sc.track_id,
         "human",
         "restore to frame #$frame_id",
-        "Restored $files_written files to disk from frame #$frame_id (include_dropped=$include_dropped)",
+        "Restored $files_written files ($files_removed removed) to disk from frame #$frame_id (include_dropped=$include_dropped)",
     )?
 
     reel.model.RestoreResult {
         restored_frame: frame_id,
         files_written,
+        files_removed,
     }
 }
+
+/// Human reflex: captures any uncaptured disk edits/deletions first (lossless even after crashes or Ctrl-C),
+/// steps back `steps` atomic edit batches on `track_id` (default 1), restores disk cleanly,
+/// and non-destructively drops the undone range in the Cut Layer (100% recoverable from Raw Tape).
+pub fn undo(
+    repo: str,
+    track_id: u64,
+    steps: u64,
+) -> reel.model.UndoResult needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
+    let pre_meta = load_meta(repo)?
+    let eff_track = if track_id == 0 { pre_meta.config.active_track } else { track_id }
+    let _ = ensure_track_exists(pre_meta, eff_track)?
+    let eff_steps = if steps == 0 { 1 } else { steps }
+
+    // Capture any uncaptured disk edits or rogue deletions first so even Ctrl-C before PostToolUse is undoable!
+    let _ = watch_once(repo, eff_track, "pre-undo")?
+
+    let meta = load_meta(repo)?
+    let frames = read_all_frames(repo)?
+    let cuts_view = meta.cuts.view_of()
+
+    // Build atomic undo steps: each single edit is 1 step; multi-file `watch:` clip spans collapse into 1 atomic step
+    let step_starts: Vec<u64> = []
+    let step_ends: Vec<u64> = []
+    let active_tail: u64 = 0
+    for f in frames {
+        if f.track_id != eff_track {
+            continue
+        }
+        if is_frame_dropped(cuts_view, eff_track, f.frame_id) {
+            continue
+        }
+        active_tail = f.frame_id
+        if f.kind == "patch" || f.kind == "keystroke" {
+            step_starts.push(f.frame_id)
+            step_ends.push(f.frame_id)
+        } else if f.kind == "clip" && f.label.starts_with("watch:") && f.from_frame > 0 && f.to_frame >= f.from_frame {
+            let collapsed = false
+            while step_starts.len() > 0 {
+                let last_i = step_starts.len() - 1
+                if step_starts[last_i] >= f.from_frame && step_ends[last_i] <= f.to_frame {
+                    let _ = try step_starts.pop()
+                    let _ = try step_ends.pop()
+                    collapsed = true
+                } else {
+                    break
+                }
+            }
+            if collapsed {
+                step_starts.push(f.from_frame)
+                step_ends.push(f.to_frame)
+            }
+        }
+    }
+
+    if step_ends.len() < 2 {
+        fail reel.model.ReelError.NotFound {
+            what: "nothing earlier to undo on track $eff_track (need at least 2 active edit steps)",
+        }
+    }
+
+    let head_edit = step_ends[step_ends.len() - 1]
+    let target_idx = if eff_steps >= step_ends.len() { 0 } else { step_ends.len() - 1 - eff_steps }
+    let target_frame = step_ends[target_idx]
+    let drop_start_frame = step_starts[target_idx + 1]
+
+    let head_sc = scrub(repo, active_tail, false)?
+    let target_sc = scrub(repo, target_frame, false)?
+    let (files_written, files_removed) = materialize_snapshot_to_disk(repo, target_sc.files.view_of(), head_sc.files.view_of())?
+
+    let dropped_from: u64 = 0
+    let dropped_to: u64 = 0
+    if active_tail >= drop_start_frame {
+        dropped_from = drop_start_frame
+        dropped_to = active_tail
+        let _ = cut_drop(repo, eff_track, dropped_from, dropped_to, "reel undo $eff_steps step(s)")?
+    }
+
+    let _ = record_intent(
+        repo,
+        eff_track,
+        "human",
+        "undo $eff_steps step(s) to frame #$target_frame",
+        "Undid from frame #$head_edit -> #$target_frame ($files_written written, $files_removed removed; dropped #$dropped_from..#$dropped_to)",
+    )?
+
+    reel.model.UndoResult {
+        track_id: eff_track,
+        steps: eff_steps,
+        from_frame: head_edit,
+        restored_frame: target_frame,
+        files_written,
+        files_removed,
+        dropped_from,
+        dropped_to,
+        reason: "undo $eff_steps step(s)",
+    }
+}
+
+/// Human reflex: archives any uncaptured disk state onto Raw Tape, jumps straight back to the latest active
+/// passing `verify` frame on `track_id`, restores disk cleanly, and non-destructively drops post-green frames.
+pub fn last_green(
+    repo: str,
+    track_id: u64,
+) -> reel.model.UndoResult needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
+    let pre_meta = load_meta(repo)?
+    let eff_track = if track_id == 0 { pre_meta.config.active_track } else { track_id }
+    let _ = ensure_track_exists(pre_meta, eff_track)?
+
+    // Preserve any uncaptured disk edits on Raw Tape before rewinding to last green
+    let _ = watch_once(repo, eff_track, "pre-last-green")?
+
+    let meta = load_meta(repo)?
+    let frames = read_all_frames(repo)?
+    let cuts_view = meta.cuts.view_of()
+
+    let green_frame: u64 = 0
+    let green_cmd: str = ""
+    let green_sum: str = ""
+    let active_tail: u64 = 0
+
+    for f in frames {
+        if f.track_id != eff_track {
+            continue
+        }
+        if is_frame_dropped(cuts_view, eff_track, f.frame_id) {
+            continue
+        }
+        active_tail = f.frame_id
+        if f.kind == "verify" && f.status == "pass" {
+            green_frame = f.frame_id
+            green_cmd = f.command.clone()
+            green_sum = f.summary.clone()
+        }
+    }
+
+    if green_frame == 0 {
+        fail reel.model.ReelError.NotFound {
+            what: "no passing verification frame found on track $eff_track (record tests with `reel verify --status pass ...`)",
+        }
+    }
+
+    let head_sc = scrub(repo, active_tail, false)?
+    let target_sc = scrub(repo, green_frame, false)?
+    let (files_written, files_removed) = materialize_snapshot_to_disk(repo, target_sc.files.view_of(), head_sc.files.view_of())?
+
+    let dropped_from: u64 = 0
+    let dropped_to: u64 = 0
+    if active_tail > green_frame {
+        dropped_from = green_frame + 1
+        dropped_to = active_tail
+        let _ = cut_drop(repo, eff_track, dropped_from, dropped_to, "reel last-green ($green_cmd)")?
+    }
+
+    let detail_note = if green_sum.len() > 0 { "$green_cmd: $green_sum" } else { green_cmd.clone() }
+    let _ = record_intent(
+        repo,
+        eff_track,
+        "human",
+        "restore to last-green frame #$green_frame",
+        "Restored to verified pass #$green_frame ($detail_note; $files_written written, $files_removed removed)",
+    )?
+
+    reel.model.UndoResult {
+        track_id: eff_track,
+        steps: 0,
+        from_frame: active_tail,
+        restored_frame: green_frame,
+        files_written,
+        files_removed,
+        dropped_from,
+        dropped_to,
+        reason: detail_note,
+    }
+}
+
+
 

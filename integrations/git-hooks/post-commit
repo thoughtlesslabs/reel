@@ -14,15 +14,12 @@ if ! command -v reel >/dev/null 2>&1; then
 fi
 
 REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
-if [ ! -d "$REPO_ROOT/.reel" ]; then
-  exit 0
-fi
 
 COMMIT_SHA="$(git rev-parse --short HEAD 2>/dev/null || echo 'unknown')"
 COMMIT_AUTHOR="$(git log -1 --pretty=%an 2>/dev/null || echo 'human')"
 COMMIT_MSG="$(git log -1 --pretty=%s 2>/dev/null || echo 'git commit')"
 
-reel watch --once --actor "human:${COMMIT_AUTHOR}" --repo "$REPO_ROOT" >/dev/null 2>&1 || true
+reel watch --once --auto-init --actor "human:${COMMIT_AUTHOR}" --repo "$REPO_ROOT" >/dev/null 2>&1 || true
 reel intent \
   --actor "human:${COMMIT_AUTHOR}" \
   --title "[git:${COMMIT_SHA}] ${COMMIT_MSG}" \

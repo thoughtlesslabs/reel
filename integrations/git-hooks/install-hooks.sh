@@ -25,4 +25,4 @@ cp "${HOOK_SRC}" "${HOOK_DST}"
 chmod +x "${HOOK_DST}"
 
 echo "Installed Reel post-commit hook -> ${HOOK_DST}"
-echo "Human git commits will now mirror automatically into .reel/ (when initialized via 'reel init')."
+echo "Human git commits will now mirror automatically into .reel/ (auto-initialized on first commit)."

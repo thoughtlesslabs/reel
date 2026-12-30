@@ -221,12 +221,27 @@ pub struct WatchPassResult {
     pub changed: u64
     pub frames_recorded: u64
     pub latest_frame: u64
+    pub auto_initialized: bool = false
 }
 
 @derive(std.Json, std.Eq, std.Show)
 pub struct RestoreResult {
     pub restored_frame: u64
     pub files_written: u64
+    pub files_removed: u64 = 0
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct UndoResult {
+    pub track_id: u64
+    pub steps: u64
+    pub from_frame: u64
+    pub restored_frame: u64
+    pub files_written: u64
+    pub files_removed: u64 = 0
+    pub dropped_from: u64 = 0
+    pub dropped_to: u64 = 0
+    pub reason: str = ""
 }
 
 @derive(std.Eq, std.Show)

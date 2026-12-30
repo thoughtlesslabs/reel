@@ -15,12 +15,13 @@ This repository contains **Reel**, a Causal Flight Recorder & Multi-Agent Non-Li
 When working in any repository tracked by Reel (including this one):
 
 1. **Read the Skill first**: Follow `skills/reel/SKILL.md` for complete CLI & MCP instructions.
-2. **Initialize once per repo**: `reel init` (creates `.reel/` Raw Tape + Cut Layer without touching `.git/`).
-3. **Record causal intent**: Before/after meaningful edits or test runs, record frames with `reel record` (or via the `reel mcp` server tools) so every diff carries its causal intent and verification status.
-4. **Isolate parallel experiments**: Use `reel track fork <track-name>` when exploring competing approaches or running multiple agents simultaneously.
-5. **Diagnose regressions in O(1)**: Run `reel bisect` to jump directly to the exact breaking frame, 1-line diff, and recorded agent intent — do not blindly revert commits.
-6. **Prune dead ends non-destructively**: Use `reel drop <range>` to hide failed rabbit holes from the Cut Layer while keeping every byte recoverable in the immutable Raw Tape.
-7. **Cherry-pick winners & export clean Git**: Use `reel cherry-pick` to assemble the final edit, run secret redaction (`reel publish --redact`), and compile to clean Git commits via `reel git-export`.
+2. **Zero-init inside projects**: Global hooks (`reel watch --once --auto-init`) and `reel mcp` automatically initialize `.reel/` inside recognized project roots (or run `reel init` explicitly).
+3. **Record causal intent**: Before/after meaningful edits or test runs, record frames with `reel intent`, `reel record`, `reel verify`, or `reel mcp` so every diff carries its causal intent and verification status.
+4. **Instant human/agent recovery**: Use `reel undo [N]` to step back edits, `reel last-green` to jump to the latest passing verification frame, or `reel restore --frame N`.
+5. **Isolate parallel experiments**: Use `reel track fork --name <track-name>` when exploring competing approaches or running multiple agents simultaneously.
+6. **Diagnose regressions in O(1)**: Run `reel bisect` to jump directly to the exact breaking frame, 1-line diff, and recorded agent intent — do not blindly revert commits.
+7. **Prune dead ends non-destructively**: Use `reel cut drop --from A --to B` to hide failed rabbit holes from the Cut Layer while keeping every byte recoverable in the immutable Raw Tape.
+8. **Cherry-pick winners & export clean Git**: Use `reel cut cherry-pick` to assemble the final edit, run secret redaction (`reel publish`), and compile to clean Git commits via `reel git-export`.
 
 ## Safety & Hygiene
 

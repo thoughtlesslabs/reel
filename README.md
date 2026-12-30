@@ -28,13 +28,13 @@ curl -fsSL https://thoughtlesslabs.github.io/reel/install.sh | sh
 
 Git is brilliant for immutable human snapshots at commit cadence. Multi-agent coding loops run 100x–1,000x faster: parallel agents branch into rabbit holes, run dozens of tool calls, break tests mid-refactor, and leave noisy working trees.
 
-Reel sits cleanly **above** `.git/` with zero migration required:
+Reel works with **Git, Jujutsu, Mercurial, SVN — or no version control at all** (Git export is optional, never required):
 
-- **Immutable Raw Tape (`REEL0001`)**: Append-only causal frames (edits, tool calls, reasoning intents, test verifications, human checkpoints) with `std.compress.zstd` I-frame checkpoints and a fixed-stride 32-byte O(1) index.
-- **Non-Destructive Cut Layer**: Rewind instantly, fork parallel agent tracks (`reel track fork`), drop failed rabbit holes (`reel drop`) without losing a byte (recover from Raw Tape anytime), and cherry-pick winning clips.
+- **Immutable Raw Tape (`REEL0001`)**: Append-only causal frames (edits, tool calls, reasoning intents, test verifications, human checkpoints) with `std.compress.zstd` I-frame checkpoints and a fixed-stride 16-byte O(1) index.
+- **Non-Destructive Cut Layer**: Step back an entire multi-file edit or rogue `rm -rf` in one command (`reel undo`, `reel last-green`), fork parallel agent tracks (`reel track fork`), drop failed rabbit holes (`reel cut drop`) without losing a byte (recover from Raw Tape anytime), and cherry-pick winning clips.
 - **Instant O(1) Causal Bisect (`reel bisect`)**: Jump straight to the breaking frame, 1-line diff, and recorded agent Intent in microseconds — zero checkouts, zero rebuilds.
-- **Compiles Cleanly to Git (`reel git-export`)**: Ship atomic, human-reviewable Git commits to your existing GitHub/GitLab/CI pipeline.
-- **Native Single-Binary MCP Server (`reel mcp`) + Universal `SKILL.md`**: Works out of the box with OpenCode, T3 Code, Antigravity, Claude Code, Codex, and Git Hooks.
+- **Optional Git Compiler (`reel git-export`)**: When you do use Git, ship atomic, human-reviewable Git commits to your existing GitHub/GitLab/CI pipeline.
+- **One-Time Global Install (`PreToolUse` + `PostToolUse` + `--auto-init`)**: Snapshots your files *before* an agent edits or runs bash (so even a rogue deletion with zero Git and zero commits is undoable), auto-ignores `.reel/` globally, and exposes 20 native MCP tools (`reel mcp`).
 
 ---
 
@@ -62,14 +62,14 @@ reel bench --frames 100000 --keyframe-interval 128 --compare-git --json
 
 ## Universal AI Harness Integration Matrix
 
-Reel exposes a single-binary stdio MCP server (`reel mcp`, 18 native tools) alongside a universal [`skills/reel/SKILL.md`](skills/reel/SKILL.md).
+Reel exposes a single-binary stdio MCP server (`reel mcp`, 20 native tools) alongside a universal [`skills/reel/SKILL.md`](skills/reel/SKILL.md).
 
 | Harness | Transport | Drop-In Config | Notes |
 | :--- | :--- | :--- | :--- |
-| **OpenCode** | Stdio MCP + Skill | [`integrations/opencode/opencode.json`](integrations/opencode/opencode.json) | Local MCP server (`["reel", "mcp"]`) |
+| **OpenCode** | Stdio MCP + Skill | [`integrations/opencode/opencode.json`](integrations/opencode/opencode.json) | Local MCP server (`["reel", "mcp"]`, auto-inits in project roots) |
 | **T3 Code / Cursor** | Stdio MCP + Skill | [`integrations/t3code/mcp.json`](integrations/t3code/mcp.json) | Workspace & global MCP config |
 | **Antigravity** | Native Skill + MCP | [`integrations/antigravity/README.md`](integrations/antigravity/README.md) | Copy `skills/reel/SKILL.md` + wire `reel mcp` |
-| **Claude Code** | Stdio MCP + Hooks | [`integrations/claude-code/settings.json`](integrations/claude-code/settings.json) | `PostToolUse` hooks run `reel watch --once` automatically |
+| **Claude Code** | Stdio MCP + Hooks | [`integrations/claude-code/settings.json`](integrations/claude-code/settings.json) | Global `PostToolUse` hooks run `reel watch --once --auto-init` automatically |
 | **Codex CLI** | Stdio MCP + Skill | [`integrations/codex/config.toml`](integrations/codex/config.toml) | Ready-to-append TOML block |
 | **Git Hooks** | `post-commit` hook | [`integrations/git-hooks/install-hooks.sh`](integrations/git-hooks/install-hooks.sh) | Mirrors human `git commit` checkpoints automatically |
 
@@ -78,10 +78,11 @@ Reel exposes a single-binary stdio MCP server (`reel mcp`, 18 native tools) alon
 ## CLI Cheat Sheet
 
 ```bash
-# 1. Set-and-forget black box in any Git repo (captures every disk change silently)
-reel init
-reel watch &                    # ~3.6 MB background daemon; zero agent cooperation needed
-reel restore --frame 14         # One-command panic button if an agent goes off the rails
+# 1. Zero-init capture & instant human reflexes
+reel watch --once --auto-init   # Auto-init .reel/ inside any project root & snapshot disk
+reel undo                       # Step back 1 edit (or `reel undo 3`, removes rogue files)
+reel last-green                 # Jump straight back to the last passing `reel verify` frame
+reel restore --frame 14         # Rewind disk to any exact frame (reversible)
 
 # 2. Fork isolated tracks for parallel agents
 reel track fork --name agent-alpha --actor agent-alpha
@@ -122,7 +123,7 @@ Run the zero-dependency simulator to watch Human + `agent-alpha` + `agent-beta` 
 node examples/simulate-multi-agent.mjs --dry-run
 
 # Run live against your compiled Blood binary
-blood build --release -o bin/reel
+blood build -o bin/reel
 node examples/simulate-multi-agent.mjs
 ```
 
