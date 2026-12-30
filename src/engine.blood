@@ -12,19 +12,99 @@ priv fn now_ns() -> u64 needs { std.sys.Clock } {
     std.sys.Clock.now()
 }
 
-pub fn reel_dir(repo: str) -> str {
-    std.path.join(repo, ".reel")
+priv fn trim_trailing_slash_raw(path: str) -> str {
+    let p = path.clone()
+    while p.len() > 1 && p.ends_with("/") {
+        p = p[0..(p.len() - 1)].clone()
+    }
+    p
 }
 
-pub fn tape_path(repo: str) -> str {
+priv fn u32_to_hex(v: u32) -> str {
+    let digits = "0123456789abcdef"
+    let out = std.bytes.Bytes.with_capacity(8)
+    let shift: u32 = 28
+    while true {
+        let nib = ((v >> shift) & 0xF).to_u64()
+        out.push_byte(digits.byte(nib))
+        if shift == 0 {
+            break
+        }
+        shift -= 4
+    }
+    out.to_str() catch { _ => "00000000" }
+}
+
+priv fn repo_slug(canonical: str) -> str {
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < canonical.len() {
+        if canonical.byte(i) == '/' {
+            start = i + 1
+        }
+        i += 1
+    }
+    let out = std.bytes.Bytes.with_capacity(32)
+    let j = start
+    while j < canonical.len() && out.len() < 32 {
+        let b = canonical.byte(j)
+        let ok = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_'
+        if ok {
+            out.push_byte(b)
+        } else {
+            out.push_byte('-')
+        }
+        j += 1
+    }
+    let s = out.to_str() catch { _ => "repo" }
+    if s.len() == 0 { "repo" } else { s }
+}
+
+/// Resolves the storage directory for a repository's Reel black box.
+/// 1. Honors an existing in-repo `<repo>/.reel/meta.json` (backwards-compatible & `--local`).
+/// 2. Otherwise stores tapes externally under `~/.reel/tapes/<slug>-<hash>/` (or `$REEL_STORE` / `$REEL_HOME/tapes`)
+///    so `git clean -fdx`, `git reset --hard`, or `rm -rf` inside the workspace can NEVER destroy the flight recorder.
+/// 3. Falls back to `<repo>/.reel` when `REEL_LOCAL=1` or when no `HOME` env var is present (e.g. `Env.Empty` tests).
+pub fn reel_dir(repo: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    let local_dir = std.path.join(repo, ".reel")
+    let local_meta = std.path.join(local_dir, "meta.json")
+    if (try std.sys.Fs.exists(local_meta)) is .Ok(true) {
+        return local_dir
+    }
+    if std.sys.Env.var_non_empty("REEL_LOCAL") is .Some(v) {
+        if v == "1" || v == "true" {
+            return local_dir
+        }
+    }
+    let tapes_root = if std.sys.Env.var_non_empty("REEL_STORE") is .Some(s) {
+        s
+    } else if std.sys.Env.var_non_empty("REEL_HOME") is .Some(rh) {
+        std.path.join(rh, "tapes")
+    } else if std.sys.Env.var_non_empty("HOME") is .Some(h) {
+        std.path.join(std.path.join(h, ".reel"), "tapes")
+    } else {
+        return local_dir
+    }
+    let canonical = match (try std.sys.Fs.resolve(repo)) {
+        .Ok(r) => trim_trailing_slash_raw(r),
+        .Err(_) => trim_trailing_slash_raw(repo),
+    }
+    let h1 = std.hash.crc32(std.bytes.of_str(canonical).view_of())
+    let salted = "reel-v1:$canonical"
+    let h2 = std.hash.crc32(std.bytes.of_str(salted).view_of())
+    let slug = repo_slug(canonical)
+    std.path.join(tapes_root, "${slug}-${u32_to_hex(h1)}${u32_to_hex(h2)}")
+}
+
+pub fn tape_path(repo: str) -> str needs { std.sys.Fs, std.sys.Env } {
     std.path.join(reel_dir(repo), "tape.bin")
 }
 
-pub fn index_path(repo: str) -> str {
+pub fn index_path(repo: str) -> str needs { std.sys.Fs, std.sys.Env } {
     std.path.join(reel_dir(repo), "index.bin")
 }
 
-pub fn meta_path(repo: str) -> str {
+pub fn meta_path(repo: str) -> str needs { std.sys.Fs, std.sys.Env } {
     std.path.join(reel_dir(repo), "meta.json")
 }
 
@@ -85,7 +165,7 @@ priv fn cuts_affect_prefix(cuts: [reel.model.CutOp], track_id: u64, max_frame: u
     false
 }
 
-pub fn load_meta(repo: str) -> reel.model.RepoMeta needs { std.sys.Fs } fails { reel.model.ReelError } {
+pub fn load_meta(repo: str) -> reel.model.RepoMeta needs { std.sys.Fs, std.sys.Env } fails { reel.model.ReelError } {
     let mp = meta_path(repo)
     let text = std.sys.Fs.read_text(mp) catch {
         std.sys.IoError { .. } => fail reel.model.ReelError.NotFound { what: "reel repo not initialized at $repo" },
@@ -96,7 +176,7 @@ pub fn load_meta(repo: str) -> reel.model.RepoMeta needs { std.sys.Fs } fails { 
     }
 }
 
-pub fn save_meta(repo: str, meta: reel.model.RepoMeta) needs { std.sys.Fs } fails { reel.model.ReelError } {
+pub fn save_meta(repo: str, meta: reel.model.RepoMeta) needs { std.sys.Fs, std.sys.Env } fails { reel.model.ReelError } {
     let text = std.json.encode(meta)
     let bytes = std.bytes.of_str(text)
     std.sys.Fs.write(meta_path(repo), bytes) catch { e => fail map_io(e) }
@@ -148,19 +228,17 @@ priv fn state_map_from_snapshot(files: [reel.model.SnapshotFile]) -> Map<str, st
     m
 }
 
-/// Initializes a new `.reel/` repository with `REEL0001` tape header, empty seek index, and main track.
-pub fn init(repo: str, keyframe_interval: u64) -> reel.model.RepoConfig needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
+priv fn init_at_dir(rdir: str, keyframe_interval: u64) -> reel.model.RepoConfig needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
     let k = if keyframe_interval == 0 { 128 } else { keyframe_interval }
-    let rdir = reel_dir(repo)
     std.sys.Fs.make_dir_all(rdir) catch { e => fail map_io(e) }
 
     // Write 8-byte REEL0001 magic header to tape.bin
     let header_bytes = std.bytes.of_str(reel.codec.TAPE_MAGIC)
-    std.sys.Fs.write(tape_path(repo), header_bytes) catch { e => fail map_io(e) }
+    std.sys.Fs.write(std.path.join(rdir, "tape.bin"), header_bytes) catch { e => fail map_io(e) }
 
     // Write empty 0-byte index.bin
     let empty_idx: Vec<u8> = []
-    std.sys.Fs.write(index_path(repo), empty_idx) catch { e => fail map_io(e) }
+    std.sys.Fs.write(std.path.join(rdir, "index.bin"), empty_idx) catch { e => fail map_io(e) }
 
     let cfg = reel.model.RepoConfig {
         version: reel.codec.TAPE_MAGIC,
@@ -190,11 +268,23 @@ pub fn init(repo: str, keyframe_interval: u64) -> reel.model.RepoConfig needs { 
         cuts: [],
         cursors: [main_cursor],
     }
-    save_meta(repo, meta)?
+    let text = std.json.encode(meta)
+    std.sys.Fs.write(std.path.join(rdir, "meta.json"), std.bytes.of_str(text)) catch { e => fail map_io(e) }
     cfg
 }
 
-pub fn track_list(repo: str) -> Vec<reel.model.Track> needs { std.sys.Fs } fails { reel.model.ReelError } {
+/// Initializes a Reel black-box tape (stored externally in `~/.reel/tapes/<slug>-<hash>/` by default so
+/// `git clean -fdx` or `rm -rf` inside the workspace cannot destroy history, or `<repo>/.reel/` if `REEL_LOCAL=1`).
+pub fn init(repo: str, keyframe_interval: u64) -> reel.model.RepoConfig needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { reel.model.ReelError } {
+    init_at_dir(reel_dir(repo), keyframe_interval)?
+}
+
+/// Explicitly initializes an in-repository `<repo>/.reel/` tape directory.
+pub fn init_local(repo: str, keyframe_interval: u64) -> reel.model.RepoConfig needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
+    init_at_dir(std.path.join(repo, ".reel"), keyframe_interval)?
+}
+
+pub fn track_list(repo: str) -> Vec<reel.model.Track> needs { std.sys.Fs, std.sys.Env } fails { reel.model.ReelError } {
     let meta = load_meta(repo)?
     meta.tracks
 }
@@ -205,7 +295,7 @@ pub fn track_fork(
     actor: str,
     from_frame: u64,
     color: str,
-) -> reel.model.Track needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
+) -> reel.model.Track needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { reel.model.ReelError } {
     let meta = load_meta(repo)?
     let parent_track_id: u64 = meta.config.active_track
     let resolved_from: u64 = from_frame
@@ -243,7 +333,7 @@ pub fn track_fork(
 }
 
 /// Low-level O(1) index entry read from an open `index_fd`.
-priv fn read_index_entry_fd(index_fd: std.os.Fd, frame_id: u64, mut buf: std.bytes.Bytes) -> reel.codec.IndexEntry needs { std.sys.Fs } fails { reel.model.ReelError } {
+priv fn read_index_entry_fd(index_fd: std.os.Fd, frame_id: u64, mut buf: std.bytes.Bytes) -> reel.codec.IndexEntry needs { std.sys.Fs, std.sys.Env } fails { reel.model.ReelError } {
     if frame_id == 0 {
         fail reel.model.ReelError.NotFound { what: "frame 0 does not exist" }
     }
@@ -264,7 +354,7 @@ priv fn read_frame_fds(
     mut read_buf: std.bytes.Bytes,
     mut zscratch: std.compress.zstd.DecompressScratch,
     mut decomp_buf: Vec<u8>,
-) -> reel.model.Frame needs { std.sys.Fs } fails { reel.model.ReelError } {
+) -> reel.model.Frame needs { std.sys.Fs, std.sys.Env } fails { reel.model.ReelError } {
     let entry = read_index_entry_fd(index_fd, frame_id, mut read_buf)?
     read_buf.clear()
     let got = std.sys.Fs.read_at(tape_fd, entry.offset, entry.byte_len, mut read_buf) catch { e => fail map_io(e) }
@@ -275,7 +365,7 @@ priv fn read_frame_fds(
     frame
 }
 
-pub fn read_frame(repo: str, frame_id: u64) -> reel.model.Frame needs { std.sys.Fs } fails { reel.model.ReelError } {
+pub fn read_frame(repo: str, frame_id: u64) -> reel.model.Frame needs { std.sys.Fs, std.sys.Env } fails { reel.model.ReelError } {
     let tape_fd = std.sys.Fs.open(tape_path(repo), .Read) catch { e => fail map_io(e) }
     defer std.sys.Fs.close_quiet(move tape_fd)
     let index_fd = std.sys.Fs.open(index_path(repo), .Read) catch { e => fail map_io(e) }
@@ -286,7 +376,7 @@ pub fn read_frame(repo: str, frame_id: u64) -> reel.model.Frame needs { std.sys.
     read_frame_fds(tape_fd, index_fd, frame_id, mut read_buf, mut zscratch, mut decomp_buf)?
 }
 
-pub fn read_all_frames(repo: str) -> Vec<reel.model.Frame> needs { std.sys.Fs } fails { reel.model.ReelError } {
+pub fn read_all_frames(repo: str) -> Vec<reel.model.Frame> needs { std.sys.Fs, std.sys.Env } fails { reel.model.ReelError } {
     let raw = std.sys.Fs.read(tape_path(repo)) catch { e => fail map_io(e) }
     let bytes = raw.view_of()
     reel.codec.verify_tape_header(bytes)?
@@ -313,7 +403,7 @@ priv fn append_frame_to_fds(
     mut zstd_buf: Vec<u8>,
     mut rec_buf: std.bytes.Bytes,
     mut idx_buf: std.bytes.Bytes,
-) -> u64 needs { std.sys.Fs } fails { reel.model.ReelError } {
+) -> u64 needs { std.sys.Fs, std.sys.Env } fails { reel.model.ReelError } {
     rec_buf.clear()
     reel.codec.encode_record_into(frame, mut zscratch, mut payload, mut snap_raw, mut zstd_buf, mut rec_buf)
     let rec_len = rec_buf.len()
@@ -352,7 +442,7 @@ pub linear struct ReelSession {
     pub iframes_emitted: u64
 }
 
-pub fn ReelSession.open(repo: str) -> ReelSession needs { std.sys.Fs } fails { reel.model.ReelError } {
+pub fn ReelSession.open(repo: str) -> ReelSession needs { std.sys.Fs, std.sys.Env } fails { reel.model.ReelError } {
     let meta = load_meta(repo)?
     let tape_fd = std.sys.Fs.open(tape_path(repo), .Append) catch { e => fail map_io(e) }
     let index_fd = std.sys.Fs.open(index_path(repo), .Append) catch {
@@ -387,7 +477,7 @@ pub fn ReelSession.open(repo: str) -> ReelSession needs { std.sys.Fs } fails { r
     }
 }
 
-priv fn ensure_session_track_state(mut s: ReelSession, track_id: u64) needs { std.sys.Fs } fails { reel.model.ReelError } {
+priv fn ensure_session_track_state(mut s: ReelSession, track_id: u64) needs { std.sys.Fs, std.sys.Env } fails { reel.model.ReelError } {
     if s.states.contains(track_id) {
         return
     }
@@ -416,7 +506,7 @@ pub fn ReelSession.record_edit(
     delete_len: u64,
     insert: str,
     kind: str,
-) -> reel.model.Frame needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
+) -> reel.model.Frame needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { reel.model.ReelError } {
     let ci = ensure_track_exists(s.meta, track_id)?
     ensure_session_track_state(mut s, track_id)?
 
@@ -504,7 +594,7 @@ pub fn ReelSession.record_edit(
 pub fn ReelSession.record_meta_frame(
     mut s: ReelSession,
     move frame: reel.model.Frame,
-) -> reel.model.Frame needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
+) -> reel.model.Frame needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { reel.model.ReelError } {
     let ci = ensure_track_exists(s.meta, frame.track_id)?
     let fid = s.meta.next_frame_id
     s.meta.next_frame_id += 1
@@ -527,7 +617,7 @@ pub fn ReelSession.record_meta_frame(
     frame
 }
 
-pub fn ReelSession.close(move s: ReelSession) needs { std.sys.Fs } fails { reel.model.ReelError } {
+pub fn ReelSession.close(move s: ReelSession) needs { std.sys.Fs, std.sys.Env } fails { reel.model.ReelError } {
     let ReelSession { repo, meta, tape_fd, index_fd, .. } = s
     std.sys.Fs.close_quiet(move tape_fd)
     std.sys.Fs.close_quiet(move index_fd)
@@ -543,7 +633,7 @@ pub fn record(
     delete_len: u64,
     insert: str,
     kind: str,
-) -> reel.model.Frame needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
+) -> reel.model.Frame needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { reel.model.ReelError } {
     let s = ReelSession.open(repo)?
     let res = try s.record_edit(track_id, actor, file, offset, delete_len, insert, kind)
     match res {
@@ -564,7 +654,7 @@ pub fn record_intent(
     actor: str,
     title: str,
     detail: str,
-) -> reel.model.Frame needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
+) -> reel.model.Frame needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { reel.model.ReelError } {
     let s = ReelSession.open(repo)?
     let f = reel.model.Frame {
         frame_id: 0,
@@ -596,7 +686,7 @@ pub fn record_verify(
     command: str,
     summary: str,
     duration_ms: u64,
-) -> reel.model.Frame needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
+) -> reel.model.Frame needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { reel.model.ReelError } {
     let s = ReelSession.open(repo)?
     let f = reel.model.Frame {
         frame_id: 0,
@@ -628,7 +718,7 @@ pub fn record_clip(
     label: str,
     from_frame: u64,
     to_frame: u64,
-) -> reel.model.Frame needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
+) -> reel.model.Frame needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { reel.model.ReelError } {
     let s = ReelSession.open(repo)?
     let f = reel.model.Frame {
         frame_id: 0,
@@ -718,7 +808,7 @@ pub linear struct FastScrubber {
     priv decomp_buf: Vec<u8>
 }
 
-pub fn FastScrubber.open(repo: str) -> FastScrubber needs { std.sys.Fs } fails { reel.model.ReelError } {
+pub fn FastScrubber.open(repo: str) -> FastScrubber needs { std.sys.Fs, std.sys.Env } fails { reel.model.ReelError } {
     let meta = load_meta(repo)?
     let tape_fd = std.sys.Fs.open(tape_path(repo), .Read) catch { e => fail map_io(e) }
     let index_fd = std.sys.Fs.open(index_path(repo), .Read) catch {
@@ -737,7 +827,7 @@ pub fn FastScrubber.open(repo: str) -> FastScrubber needs { std.sys.Fs } fails {
     }
 }
 
-pub fn FastScrubber.close(move s: FastScrubber) needs { std.sys.Fs } {
+pub fn FastScrubber.close(move s: FastScrubber) needs { std.sys.Fs, std.sys.Env } {
     let FastScrubber { tape_fd, index_fd, .. } = s
     std.sys.Fs.close_quiet(move tape_fd)
     std.sys.Fs.close_quiet(move index_fd)
@@ -751,7 +841,7 @@ priv fn replay_range_fast(
     filter_track: u64,
     include_dropped: bool,
     mut state: Map<str, str>,
-) -> u64 needs { std.sys.Fs } fails { reel.model.ReelError } {
+) -> u64 needs { std.sys.Fs, std.sys.Env } fails { reel.model.ReelError } {
     if start_frame > end_frame {
         return 0
     }
@@ -794,7 +884,7 @@ pub fn FastScrubber.scrub(
     mut s: FastScrubber,
     frame_id: u64,
     include_dropped: bool,
-) -> reel.model.ScrubResult needs { std.sys.Fs } fails { reel.model.ReelError } {
+) -> reel.model.ScrubResult needs { std.sys.Fs, std.sys.Env } fails { reel.model.ReelError } {
     if frame_id == 0 {
         return reel.model.ScrubResult {
             frame_id: 0,
@@ -873,7 +963,7 @@ pub fn FastScrubber.scrub(
     }
 }
 
-pub fn scrub(repo: str, frame_id: u64, include_dropped: bool) -> reel.model.ScrubResult needs { std.sys.Fs } fails { reel.model.ReelError } {
+pub fn scrub(repo: str, frame_id: u64, include_dropped: bool) -> reel.model.ScrubResult needs { std.sys.Fs, std.sys.Env } fails { reel.model.ReelError } {
     let sc = FastScrubber.open(repo)?
     let res = try sc.scrub(frame_id, include_dropped)
     sc.close()
@@ -898,7 +988,7 @@ pub fn timeline(
     track_id: u64,
     zoom: str,
     include_dropped: bool,
-) -> Vec<reel.model.TimelineEntry> needs { std.sys.Fs } fails { reel.model.ReelError } {
+) -> Vec<reel.model.TimelineEntry> needs { std.sys.Fs, std.sys.Env } fails { reel.model.ReelError } {
     let meta = load_meta(repo)?
     let frames = read_all_frames(repo)?
     let cuts_view = meta.cuts.view_of()
@@ -1048,14 +1138,14 @@ pub fn diff_states(
     }
 }
 
-pub fn diff(repo: str, from_frame: u64, to_frame: u64) -> reel.model.DiffResult needs { std.sys.Fs } fails { reel.model.ReelError } {
+pub fn diff(repo: str, from_frame: u64, to_frame: u64) -> reel.model.DiffResult needs { std.sys.Fs, std.sys.Env } fails { reel.model.ReelError } {
     let a = scrub(repo, from_frame, false)?
     let b = scrub(repo, to_frame, false)?
     diff_states(from_frame, to_frame, a.files.view_of(), b.files.view_of())
 }
 
 /// Instant verification scan finding the exact `pass -> fail` transition, its diff, and the linked Intent frame.
-pub fn bisect(repo: str, track_id: u64) -> reel.model.BisectResult needs { std.sys.Fs } fails { reel.model.ReelError } {
+pub fn bisect(repo: str, track_id: u64) -> reel.model.BisectResult needs { std.sys.Fs, std.sys.Env } fails { reel.model.ReelError } {
     let meta = load_meta(repo)?
     let eff_track = if track_id == 0 { meta.config.active_track } else { track_id }
     let frames = read_all_frames(repo)?
@@ -1121,7 +1211,7 @@ pub fn bisect(repo: str, track_id: u64) -> reel.model.BisectResult needs { std.s
     }
 }
 
-pub fn cut_rewind(repo: str, track_id: u64, to_frame: u64, reason: str) -> reel.model.CutOp needs { std.sys.Fs } fails { reel.model.ReelError } {
+pub fn cut_rewind(repo: str, track_id: u64, to_frame: u64, reason: str) -> reel.model.CutOp needs { std.sys.Fs, std.sys.Env } fails { reel.model.ReelError } {
     let meta = load_meta(repo)?
     let eff_track = if track_id == 0 { meta.config.active_track } else { track_id }
     let _ = ensure_track_exists(meta, eff_track)?
@@ -1137,7 +1227,7 @@ pub fn cut_rewind(repo: str, track_id: u64, to_frame: u64, reason: str) -> reel.
     op
 }
 
-pub fn cut_drop(repo: str, track_id: u64, from_frame: u64, to_frame: u64, reason: str) -> reel.model.CutOp needs { std.sys.Fs } fails { reel.model.ReelError } {
+pub fn cut_drop(repo: str, track_id: u64, from_frame: u64, to_frame: u64, reason: str) -> reel.model.CutOp needs { std.sys.Fs, std.sys.Env } fails { reel.model.ReelError } {
     let meta = load_meta(repo)?
     let eff_track = if track_id == 0 { meta.config.active_track } else { track_id }
     let _ = ensure_track_exists(meta, eff_track)?
@@ -1155,7 +1245,7 @@ pub fn cut_drop(repo: str, track_id: u64, from_frame: u64, to_frame: u64, reason
     op
 }
 
-pub fn cut_recover(repo: str, track_id: u64, from_frame: u64, to_frame: u64, reason: str) -> reel.model.CutOp needs { std.sys.Fs } fails { reel.model.ReelError } {
+pub fn cut_recover(repo: str, track_id: u64, from_frame: u64, to_frame: u64, reason: str) -> reel.model.CutOp needs { std.sys.Fs, std.sys.Env } fails { reel.model.ReelError } {
     let meta = load_meta(repo)?
     let eff_track = if track_id == 0 { meta.config.active_track } else { track_id }
     let _ = ensure_track_exists(meta, eff_track)?
@@ -1181,7 +1271,7 @@ pub fn cut_cherry_pick(
     from_frame: u64,
     to_frame: u64,
     reason: str,
-) -> reel.model.CherryPickResult needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
+) -> reel.model.CherryPickResult needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { reel.model.ReelError } {
     let meta = load_meta(repo)?
     let eff_target = if target_track_id == 0 { meta.config.active_track } else { target_track_id }
     let ci = ensure_track_exists(meta, eff_target)?
@@ -1275,7 +1365,7 @@ pub fn publish(
     repo: str,
     output_path: str,
     redact_secrets: bool,
-) -> reel.model.PublishBundle needs { std.sys.Fs } fails { reel.model.ReelError } {
+) -> reel.model.PublishBundle needs { std.sys.Fs, std.sys.Env } fails { reel.model.ReelError } {
     let meta = load_meta(repo)?
     let all_frames = read_all_frames(repo)?
     let cuts_view = meta.cuts.view_of()
@@ -1406,7 +1496,7 @@ pub fn watch_once(
     repo: str,
     track_id: u64,
     actor: str,
-) -> reel.model.WatchPassResult needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
+) -> reel.model.WatchPassResult needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { reel.model.ReelError } {
     let meta = load_meta(repo)?
     let eff_track = if track_id == 0 { meta.config.active_track } else { track_id }
     let ci = ensure_track_exists(meta, eff_track)?
@@ -1567,7 +1657,7 @@ pub fn watch_once(
 }
 
 /// Returns true when `.reel/meta.json` exists under `repo`.
-pub fn is_initialized(repo: str) -> bool needs { std.sys.Fs } {
+pub fn is_initialized(repo: str) -> bool needs { std.sys.Fs, std.sys.Env } {
     let res = try std.sys.Fs.exists(meta_path(repo))
     match res {
         .Ok(b) => b,
@@ -1586,7 +1676,7 @@ priv fn trim_trailing_slash(path: str) -> str {
 /// Returns true when `repo` is a safe working directory for `--auto-init`.
 /// Works with Git, Jujutsu, Mercurial, SVN, or NO version control / NO manifest at all —
 /// only blocks OS root directories (`/`, `/tmp`, `/etc`, `/usr`, `/var`, `/opt`) and direct user home roots (`/home/<user>`, `/Users/<user>`, `/root`).
-pub fn is_safe_auto_init_dir(repo: str) -> bool needs { std.sys.Fs } {
+pub fn is_safe_auto_init_dir(repo: str) -> bool needs { std.sys.Fs, std.sys.Env } {
     if is_initialized(repo) {
         return true
     }
@@ -1619,7 +1709,7 @@ pub fn is_safe_auto_init_dir(repo: str) -> bool needs { std.sys.Fs } {
 
 /// Initializes `.reel/` automatically when missing (works with or without Git/any VCS).
 /// When `guard_system_roots` is true, silently returns `false` in OS/home root dirs instead of creating stray `.reel/` dirs.
-pub fn ensure_initialized(repo: str, guard_system_roots: bool) -> bool needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
+pub fn ensure_initialized(repo: str, guard_system_roots: bool) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { reel.model.ReelError } {
     if is_initialized(repo) {
         return false
     }
@@ -1637,7 +1727,7 @@ pub fn watch_once_auto(
     track_id: u64,
     actor: str,
     auto_init: bool,
-) -> reel.model.WatchPassResult needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
+) -> reel.model.WatchPassResult needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { reel.model.ReelError } {
     let did_init = false
     if auto_init && !is_initialized(repo) {
         if !is_safe_auto_init_dir(repo) {
@@ -1668,7 +1758,7 @@ pub fn watch_loop(
     track_id: u64,
     actor: str,
     interval_ms: u64,
-) needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
+) needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { reel.model.ReelError } {
     watch_loop_auto(repo, track_id, actor, interval_ms, false)?
 }
 
@@ -1679,7 +1769,7 @@ pub fn watch_loop_auto(
     actor: str,
     interval_ms: u64,
     auto_init: bool,
-) needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
+) needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { reel.model.ReelError } {
     if auto_init && !is_initialized(repo) {
         let _ = init(repo, 128)?
     }
@@ -1697,7 +1787,7 @@ priv fn materialize_snapshot_to_disk(
     repo: str,
     target_files: [reel.model.SnapshotFile],
     prev_tracked_files: [reel.model.SnapshotFile],
-) -> (u64, u64) needs { std.sys.Fs } fails { reel.model.ReelError } {
+) -> (u64, u64) needs { std.sys.Fs, std.sys.Env } fails { reel.model.ReelError } {
     let target_paths: Set<str> = Set.new()
     let files_written: u64 = 0
 
@@ -1710,6 +1800,13 @@ priv fn materialize_snapshot_to_disk(
             }
         }
         let _ = target_paths.insert(sf.path.clone())
+        // Skip rewriting untouched files whose bytes on disk already match the target frame
+        let existing_opt: Option<str> = try std.sys.Fs.read_text(dest)
+        if existing_opt is .Some(existing) {
+            if existing == sf.content {
+                continue
+            }
+        }
         let parent_res = try std.path.parent(dest)
         if parent_res is .Ok(p) {
             if p.len() > 0 && p != "/" && p != "." {
@@ -1743,7 +1840,7 @@ pub fn restore(
     repo: str,
     frame_id: u64,
     include_dropped: bool,
-) -> reel.model.RestoreResult needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
+) -> reel.model.RestoreResult needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { reel.model.ReelError } {
     let meta = load_meta(repo)?
     let sc = scrub(repo, frame_id, include_dropped)?
 
@@ -1782,7 +1879,7 @@ pub fn undo(
     repo: str,
     track_id: u64,
     steps: u64,
-) -> reel.model.UndoResult needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
+) -> reel.model.UndoResult needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { reel.model.ReelError } {
     let pre_meta = load_meta(repo)?
     let eff_track = if track_id == 0 { pre_meta.config.active_track } else { track_id }
     let _ = ensure_track_exists(pre_meta, eff_track)?
@@ -1878,7 +1975,7 @@ pub fn undo(
 pub fn last_green(
     repo: str,
     track_id: u64,
-) -> reel.model.UndoResult needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
+) -> reel.model.UndoResult needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { reel.model.ReelError } {
     let pre_meta = load_meta(repo)?
     let eff_track = if track_id == 0 { pre_meta.config.active_track } else { track_id }
     let _ = ensure_track_exists(pre_meta, eff_track)?
@@ -1949,6 +2046,75 @@ pub fn last_green(
         reason: detail_note,
     }
 }
+
+/// Human reflex: reverses the most recent `reel undo` (or `reel last-green` / `cut drop`) on `track_id`,
+/// recovering those frames in the Cut Layer and restoring their files back onto disk cleanly.
+pub fn redo(
+    repo: str,
+    track_id: u64,
+) -> reel.model.UndoResult needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { reel.model.ReelError } {
+    let meta = load_meta(repo)?
+    let eff_track = if track_id == 0 { meta.config.active_track } else { track_id }
+    let ci = ensure_track_exists(meta, eff_track)?
+    let cuts_view = meta.cuts.view_of()
+
+    // Find the most recent `drop` cut on `eff_track` that is still actively dropped
+    let found = false
+    let rec_from: u64 = 0
+    let rec_to: u64 = 0
+    let i = meta.cuts.len()
+    while i > 0 {
+        i -= 1
+        let c = meta.cuts[i]
+        if (c.track_id == 0 || c.track_id == eff_track) && c.kind == "drop" && c.from_frame > 0 && c.to_frame >= c.from_frame {
+            if is_frame_dropped(cuts_view, eff_track, c.from_frame) || is_frame_dropped(cuts_view, eff_track, c.to_frame) {
+                found = true
+                rec_from = c.from_frame
+                rec_to = c.to_frame
+                break
+            }
+        }
+    }
+
+    if !found {
+        fail reel.model.ReelError.NotFound {
+            what: "nothing to redo on track $eff_track (no active undone frames to recover)",
+        }
+    }
+
+    let before_head = meta.cursors[ci].last_frame_id
+    let before_files: Vec<reel.model.SnapshotFile> = if before_head > 0 {
+        let bsc = scrub(repo, before_head, false)?
+        bsc.files
+    } else {
+        []
+    }
+
+    let _ = cut_recover(repo, eff_track, rec_from, rec_to, "reel redo")?
+    let after_sc = scrub(repo, rec_to, false)?
+    let (files_written, files_removed) = materialize_snapshot_to_disk(repo, after_sc.files.view_of(), before_files.view_of())?
+
+    let _ = record_intent(
+        repo,
+        eff_track,
+        "human",
+        "redo frames #$rec_from..#$rec_to",
+        "Redid frames #$rec_from..#$rec_to ($files_written written, $files_removed removed)",
+    )?
+
+    reel.model.UndoResult {
+        track_id: eff_track,
+        steps: 1,
+        from_frame: before_head,
+        restored_frame: rec_to,
+        files_written,
+        files_removed,
+        dropped_from: rec_from,
+        dropped_to: rec_to,
+        reason: "redo #$rec_from..#$rec_to",
+    }
+}
+
 
 
 

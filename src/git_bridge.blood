@@ -57,7 +57,7 @@ pub fn git_export(
     repo: str,
     target_dir: str,
     track_id: u64,
-) -> reel.model.GitExportResult needs { std.sys.Fs, std.sys.Process } fails { reel.model.ReelError } {
+) -> reel.model.GitExportResult needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { reel.model.ReelError } {
     let meta = reel.engine.load_meta(repo)?
     let eff_track = if track_id == 0 { meta.config.active_track } else { track_id }
     let frames = reel.engine.read_all_frames(repo)?
@@ -99,7 +99,7 @@ pub fn git_export(
     }
 
     if commit_targets.len() == 0 {
-        // Group by user/agent intent boundaries if present (skipping internal undo/restore markers)
+        // Group by user/agent intent boundaries if present (skipping internal undo/redo/restore markers)
         let pending_title: str = ""
         let pending_fid: u64 = 0
         for f in frames {
@@ -107,7 +107,7 @@ pub fn git_export(
                 continue
             }
             if f.kind == "intent" {
-                let is_internal = f.title.starts_with("undo ") || f.title.starts_with("restore to ")
+                let is_internal = f.title.starts_with("undo ") || f.title.starts_with("redo ") || f.title.starts_with("restore to ")
                 if !is_internal {
                     if pending_fid > 0 {
                         let msg = if pending_title.len() > 0 {
@@ -167,7 +167,7 @@ pub fn git_export(
 pub fn git_import(
     repo: str,
     source_dir: str,
-) -> reel.model.GitImportResult needs { std.sys.Fs, std.sys.Clock, std.sys.Process } fails { reel.model.ReelError } {
+) -> reel.model.GitImportResult needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process } fails { reel.model.ReelError } {
     // Initialize Reel repo if not already initialized
     let has_meta = std.sys.Fs.exists(reel.engine.meta_path(repo)) catch { e => fail map_io(e) }
     if !has_meta {

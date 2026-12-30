@@ -10,7 +10,7 @@ priv fn file_content(files: [reel.model.SnapshotFile], path: str) -> str {
 }
 
 test "init and config persistence" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Env.Empty } {
         let cfg = init("/repo", 64)?
         assert cfg.version == "REEL0001"
         assert cfg.keyframe_interval == 64
@@ -26,7 +26,7 @@ test "init and config persistence" {
 }
 
 test "multi-track fork and lineage-aware scrub" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Env.Empty } {
         let _ = init("/repo", 3)?
         // Track 1 builds base file
         let f1 = record("/repo", 1, "human", "app.blood", 0, 0, "line1\n", "patch")?
@@ -63,7 +63,7 @@ test "multi-track fork and lineage-aware scrub" {
 }
 
 test "non-destructive drop and recover across I-frames" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Env.Empty } {
         // Keyframe every 2 edits so I-frames sit right in the middle of our edits
         let _ = init("/repo", 2)?
         let f1 = record("/repo", 1, "human", "doc.txt", 0, 0, "A", "keystroke")?
@@ -101,7 +101,7 @@ test "non-destructive drop and recover across I-frames" {
 }
 
 test "instant bisect finds exact pass-to-fail transition and linked intent" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Env.Empty } {
         let _ = init("/repo", 16)?
         let _ = record_intent("/repo", 1, "human", "Initial calculator", "add add()")?
         let _ = record("/repo", 1, "human", "calc.blood", 0, 0, "pub fn add(a: u64, b: u64) -> u64 { a + b }\n", "patch")?
@@ -164,7 +164,7 @@ test "secret redaction scrubs all token families and publish reports count" {
     assert r.text.contains("Bearer [REDACTED:BEARER_TOKEN]")
     assert r.text.contains("safe = hello_world_42")
 
-    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Env.Empty } {
         let _ = init("/repo", 16)?
         let _ = record("/repo", 1, "agent", "env.txt", 0, 0, "KEY=${p_sk1}-secret999999999\n", "patch")?
         let _ = record_verify("/repo", 1, "ci", "pass", "blood test", "ok", 10)?
@@ -178,7 +178,7 @@ test "secret redaction scrubs all token families and publish reports count" {
 }
 
 test "cherry-pick clean merge and non-blocking conflict markers" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Env.Empty } {
         let _ = init("/repo", 16)?
         let f1 = record("/repo", 1, "human", "shared.txt", 0, 0, "base\n", "patch")?
         let _t2 = track_fork("/repo", "feat", "agent", f1.frame_id, "#f59e0b")?
@@ -207,7 +207,7 @@ test "cherry-pick clean merge and non-blocking conflict markers" {
 }
 
 test "CRC32 detects bit corruption in tape.bin" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Env.Empty } {
         let _ = init("/repo", 16)?
         let f1 = record("/repo", 1, "human", "main.blood", 0, 0, "pub fn main() {}\n", "patch")?
 
@@ -223,7 +223,7 @@ test "CRC32 detects bit corruption in tape.bin" {
 }
 
 test "timeline zoom levels and diff" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Env.Empty } {
         let _ = init("/repo", 16)?
         let f1 = record_intent("/repo", 1, "human", "Add greeting", "greet user")?
         let f2 = record("/repo", 1, "human", "hi.txt", 0, 0, "hello\n", "keystroke")?
@@ -246,7 +246,7 @@ test "timeline zoom levels and diff" {
 }
 
 test "mcp JSON-RPC initialize, tools/list, and tools/call" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Env.Empty } {
         let r_init = reel.mcp.handle_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}", "/mcp-repo")
         assert r_init is .Some(s) && s.contains("\"protocolVersion\":\"2024-11-05\"")
 
@@ -277,7 +277,7 @@ test "prop: random utf8 edits match naive replay across iframes" (seed: u64, mut
     let tokens: Vec<str> = ["a", "hello", "🚀", "日本語", "é", "\n", "fn()", "🦀✨"]
     let steps = random.uint_span(4, 18)
 
-    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Env.Empty } {
         let _ = init("/prop1", 4)?
         let expected: str = ""
         let recorded_ids: Vec<u64> = []
@@ -315,7 +315,7 @@ test "prop: random drop and recover keeps raw tape lossless" (seed: u64, mut ran
     let steps = random.uint_span(5, 16)
     let ops = random.uint_span(3, 10)
 
-    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Env.Empty } {
         let _ = init("/prop2", 3)?
         let last_fid: u64 = 0
         let i: u64 = 0
@@ -355,7 +355,7 @@ test "prop: random drop and recover keeps raw tape lossless" (seed: u64, mut ran
 }
 
 test "watch_once captures creates, edits, deletes and skips ignored or binary files" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Env.Empty } {
         let _ = init("/wrepo", 16)?
 
         // Create normal source files + ignored dirs + binary file + >512KB file
@@ -406,7 +406,7 @@ test "watch_once captures creates, edits, deletes and skips ignored or binary fi
 }
 
 test "restore rewinds workspace on disk and records reversible intent plus MCP tools" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Env.Empty } {
         let _ = init("/rrepo", 16)?
         std.sys.Fs.make_dir_all("/rrepo/pkg")?
         std.sys.Fs.write("/rrepo/pkg/core.blood", std.bytes.of_str("pub fn status() -> str { \"good\" }\n"))?
@@ -452,7 +452,7 @@ test "restore rewinds workspace on disk and records reversible intent plus MCP t
 }
 
 test "auto-init blocks OS/home roots and works with zero Git or VCS in any folder" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Env.Empty } {
         // OS root /tmp and direct user home /home/alice must NEVER be polluted with .reel/
         std.sys.Fs.make_dir_all("/tmp")?
         std.sys.Fs.write("/tmp/random.txt", std.bytes.of_str("tmp\n"))?
@@ -483,9 +483,9 @@ test "auto-init blocks OS/home roots and works with zero Git or VCS in any folde
         assert (try std.sys.Fs.exists("/home/alice/my-no-git-idea/src/app.py")) is .Ok(false)
         assert (try std.sys.Fs.exists("/home/alice/my-no-git-idea/src/db.py")) is .Ok(false)
 
-        // 3. Human runs ONE `reel undo` -> captures the uncaptured damage & restores ALL deleted files atomically!
+        // 3. Human runs ONE `reel undo` -> captures the uncaptured damage & restores ONLY the 2 deleted files atomically!
         let u = undo("/home/alice/my-no-git-idea", 0, 1)?
-        assert u.files_written == 3
+        assert u.files_written == 2
         assert std.sys.Fs.read_text("/home/alice/my-no-git-idea/src/app.py")? == "print('precious')\n"
         assert std.sys.Fs.read_text("/home/alice/my-no-git-idea/src/db.py")? == "DB = 'prod'\n"
         assert std.sys.Fs.read_text("/home/alice/my-no-git-idea/README.txt")? == "no git here\n"
@@ -502,7 +502,7 @@ test "auto-init blocks OS/home roots and works with zero Git or VCS in any folde
 }
 
 test "undo steps back across iframes, cleans up created files, and stays idempotent with watch_once" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Env.Empty } {
         // Keyframe every 2 edits so an auto-emitted I-frame sits right after frame #2
         let _ = init("/urepo", 2)?
         std.sys.Fs.write("/urepo/main.ts", std.bytes.of_str("v1\n"))?
@@ -517,10 +517,10 @@ test "undo steps back across iframes, cleans up created files, and stays idempot
         let p3 = watch_once("/urepo", 1, "agent")?
         assert p3.frames_recorded == 1
 
-        // 1st undo: removes rogue.ts, restores main.ts == v2, drops rogue frame non-destructively
+        // 1st undo: removes rogue.ts, leaves untouched main.ts alone (0 unnecessary writes!), drops rogue frame
         let u1 = undo("/urepo", 0, 1)?
         assert u1.restored_frame == 2
-        assert u1.files_written == 1
+        assert u1.files_written == 0
         assert u1.files_removed == 1
         assert std.sys.Fs.read_text("/urepo/main.ts")? == "v2\n"
         assert (try std.sys.Fs.exists("/urepo/rogue.ts")) is .Ok(false)
@@ -533,6 +533,7 @@ test "undo steps back across iframes, cleans up created files, and stays idempot
         // 2nd consecutive undo: skips the dropped frames and steps back to v1!
         let u2 = undo("/urepo", 0, 1)?
         assert u2.restored_frame == 1
+        assert u2.files_written == 1
         assert std.sys.Fs.read_text("/urepo/main.ts")? == "v1\n"
 
         // Everything is still recoverable on Raw Tape!
@@ -542,7 +543,7 @@ test "undo steps back across iframes, cleans up created files, and stays idempot
 }
 
 test "last-green jumps directly to latest passing verify frame and works over MCP" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Env.Empty } {
         let _ = init("/grepo", 16)?
         std.sys.Fs.write("/grepo/auth.ts", std.bytes.of_str("export const ok = true\n"))?
         let _ = watch_once("/grepo", 1, "human")?
@@ -562,9 +563,9 @@ test "last-green jumps directly to latest passing verify frame and works over MC
         assert std.sys.Fs.read_text("/grepo/auth.ts")? == "export const ok = true\n"
         assert (try std.sys.Fs.exists("/grepo/junk.ts")) is .Ok(false)
 
-        // Verify MCP exposes reel_undo & reel_last_green
+        // Verify MCP exposes reel_undo, reel_redo & reel_last_green
         let r_list = reel.mcp.handle_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}", "/grepo")
-        assert r_list is .Some(s) && s.contains("\"reel_undo\"") && s.contains("\"reel_last_green\"")
+        assert r_list is .Some(s) && s.contains("\"reel_undo\"") && s.contains("\"reel_redo\"") && s.contains("\"reel_last_green\"")
 
         // Break again and invoke reel_last_green over MCP
         std.sys.Fs.write("/grepo/auth.ts", std.bytes.of_str("broken again\n"))?
@@ -577,6 +578,47 @@ test "last-green jumps directly to latest passing verify frame and works over MC
         assert std.sys.Fs.read_text("/grepo/auth.ts")? == "export const ok = true\n"
     }
 }
+
+test "external black box survives total workspace wipe and reel redo restores undone files to disk" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/home/alice")
+        let app = "/home/alice/vital-app"
+        std.sys.Fs.make_dir_all(app)?
+        std.sys.Fs.write("$app/app.ts", std.bytes.of_str("v1-committed\n"))?
+        std.sys.Fs.write("$app/untracked.ts", std.bytes.of_str("20-mins-of-work\n"))?
+
+        // Auto-init stores tape externally under /home/alice/.reel/tapes/... (NOT inside $app/.reel!)
+        let p1 = watch_once_auto(app, 0, "pre-tool", true)?
+        assert p1.auto_initialized == true
+        assert (try std.sys.Fs.exists("$app/.reel")) is .Ok(false)
+        assert reel_dir(app).starts_with("/home/alice/.reel/tapes/vital-app-")
+
+        // Simulate `git reset --hard && git clean -fdx` OR total workspace wipe!
+        std.sys.Fs.remove_tree(app)?
+        std.sys.Fs.make_dir_all(app)?
+
+        // `reel undo` resurrects the entire workspace from the external black box!
+        let u1 = undo(app, 0, 1)?
+        assert u1.files_written == 2
+        assert std.sys.Fs.read_text("$app/app.ts")? == "v1-committed\n"
+        assert std.sys.Fs.read_text("$app/untracked.ts")? == "20-mins-of-work\n"
+
+        // Make a new good edit, undo it by accident, then `reel redo` brings it right back to disk!
+        std.sys.Fs.write("$app/app.ts", std.bytes.of_str("v2-great\n"))?
+        let _ = watch_once(app, 1, "human")?
+        let _ = undo(app, 1, 1)?
+        assert std.sys.Fs.read_text("$app/app.ts")? == "v1-committed\n"
+
+        let r1 = redo(app, 1)?
+        assert r1.files_written == 1
+        assert std.sys.Fs.read_text("$app/app.ts")? == "v2-great\n"
+
+        // Idle watch_once after redo sees 0 changes!
+        let after = watch_once(app, 1, "watcher")?
+        assert after.changed == 0
+    }
+}
+
 
 
 

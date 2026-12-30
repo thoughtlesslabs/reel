@@ -114,10 +114,11 @@ case ":${PATH}:" in
     ;;
 esac
 
-printf 'Quick start (install once, works automatically across all projects):\n'
-printf '  reel watch --once --auto-init            # Auto-init .reel/ inside any project root & capture\n'
-printf '  reel undo                                # Step back 1 edit (or `reel undo 3`, 100%% recoverable)\n'
+printf 'Quick start (install once, tapes stored outside your repos in ~/.reel/tapes/):\n'
+printf '  reel undo                                # Undo last agent mistake, sed sweep, or `rm -rf`\n'
+printf '  reel redo                                # Reverse the last undo and restore files to disk\n'
 printf '  reel last-green                          # Jump straight back to the last passing test frame\n'
+printf '  reel log                                 # Inspect what changed, who changed it, and why\n'
 printf '  reel bisect                              # O(1) jump to breaking frame + intent\n'
 printf '  reel git-export --target ./clean-repo    # Compile clean Cut Layer to Git commits\n\n'
 

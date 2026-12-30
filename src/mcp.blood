@@ -213,8 +213,15 @@ priv fn tools_list_result() -> str {
         write_tool_def(
             mut a,
             "reel_undo",
-            "Step back N active edit frames on a track, restore files on disk, and non-destructively drop undone frames (recoverable from Raw Tape)",
+            "Step back N atomic edit steps on a track, restore files on disk, and non-destructively drop undone frames (run reel_redo to reverse)",
             "{\"repo\":{\"type\":\"string\"},\"track_id\":{\"type\":\"integer\"},\"steps\":{\"type\":\"integer\"}}",
+            "[]",
+        )
+        write_tool_def(
+            mut a,
+            "reel_redo",
+            "Reverse the most recent reel_undo / reel_last_green, recovering frames and restoring their files back onto disk",
+            "{\"repo\":{\"type\":\"string\"},\"track_id\":{\"type\":\"integer\"}}",
             "[]",
         )
         write_tool_def(
@@ -233,9 +240,9 @@ priv fn dispatch_tool(
     name: str,
     args: std.json.Value,
     default_repo: str,
-) -> str needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
+) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { reel.model.ReelError } {
     let repo = get_str_arg(args, "repo", default_repo)
-    // Seamless zero-init inside recognized project roots (.git, package.json, Cargo.toml, etc.)
+    // Seamless zero-init in any non-system working folder (works with or without Git)
     if name != "reel_init" && name != "reel_snapshot" {
         let _ = reel.engine.ensure_initialized(repo, true)?
     }
@@ -355,6 +362,10 @@ priv fn dispatch_tool(
             let steps = get_u64_arg(args, "steps", 1)
             std.json.encode(reel.engine.undo(repo, tid, steps)?)
         },
+        "reel_redo" => {
+            let tid = get_u64_arg(args, "track_id", 0)
+            std.json.encode(reel.engine.redo(repo, tid)?)
+        },
         "reel_last_green" => {
             let tid = get_u64_arg(args, "track_id", 0)
             std.json.encode(reel.engine.last_green(repo, tid)?)
@@ -367,7 +378,7 @@ priv fn dispatch_tool(
 pub fn handle_line(
     line: str,
     default_repo: str,
-) -> Option<str> needs { std.sys.Fs, std.sys.Clock } {
+) -> Option<str> needs { std.sys.Fs, std.sys.Clock, std.sys.Env } {
     let trimmed = line.trim()
     if trimmed.len() == 0 {
         return .None
@@ -445,7 +456,7 @@ pub fn handle_line(
 }
 
 /// Runs the newline-delimited JSON-RPC 2.0 MCP server over stdin/stdout until EOF.
-pub fn serve_stdio(default_repo: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+pub fn serve_stdio(default_repo: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
     let buf = std.bytes.Bytes.with_capacity(4096)
     let pending = std.bytes.Bytes.with_capacity(4096)
 

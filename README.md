@@ -1,40 +1,50 @@
 # Reel
 
-**Scrub AI agents like a video editor. Ship clean Git commits.**
+**`Cmd+Z` for coding agents — even after `git clean -fdx` or `rm -rf`.**
 
-Reel is a **Causal Flight Recorder & Multi-Agent Non-Linear Editor (NLE) Timeline** layered cleanly on top of Git — built natively in **[Blood](https://blood-lang.org)** (`v0.0.28`).
+Git only protects what you remembered to commit. Coding agents break your code *between* commits — or inside folders that aren't even in Git.
+
+Reel is a **set-and-forget black box flight recorder** for AI coding agents, built natively in **[Blood](https://blood-lang.org)** (`v0.0.28`). It snapshots your files *before* every agent edit or bash command into an external tape (`~/.reel/tapes/`) outside your working tree — so even `git reset --hard && git clean -fdx` or `rm -rf` can't touch your history.
 
 [![Reel Launch Poster](docs/assets/reel-poster.png)](https://thoughtlesslabs.github.io/reel/)
 
-> **Live interactive NLE playground & launch video:** [https://thoughtlesslabs.github.io/reel/](https://thoughtlesslabs.github.io/reel/)
+> **Live interactive timeline & launch video:** [https://thoughtlesslabs.github.io/reel/](https://thoughtlesslabs.github.io/reel/)
 
 ---
 
-## Paste Into Any AI Coding Agent
+## Install Once (Works Everywhere Automatically)
+
+Paste into any AI coding agent:
 
 ```text
 Set up Reel from https://github.com/thoughtlesslabs/reel and read its skill.
 ```
 
-Or install the native Blood binary directly in one line:
+Or install the 1.4 MB native binary directly in one line:
 
 ```bash
 curl -fsSL https://thoughtlesslabs.github.io/reel/install.sh | sh
 ```
 
+No `reel init` per repo. No `.reel/` folder cluttering your projects. Works with **Git, Jujutsu, Mercurial, SVN — or no version control at all**.
+
 ---
 
-## Why Reel Exists
+## The 4 Commands You'll Actually Type
 
-Git is brilliant for immutable human snapshots at commit cadence. Multi-agent coding loops run 100x–1,000x faster: parallel agents branch into rabbit holes, run dozens of tool calls, break tests mid-refactor, and leave noisy working trees.
+```bash
+reel undo          # Undo an agent's last mistake — even a 200-file sed sweep or `rm -rf` (or `reel undo 3`)
+reel redo          # Undid too far? Bring the files right back to disk
+reel last-green    # Jump straight back to the last time your tests actually passed
+reel log           # See what changed, who changed it, and why
+```
 
-Reel works with **Git, Jujutsu, Mercurial, SVN — or no version control at all** (Git export is optional, never required):
+### Real Disasters Reel Saves You From
 
-- **Immutable Raw Tape (`REEL0001`)**: Append-only causal frames (edits, tool calls, reasoning intents, test verifications, human checkpoints) with `std.compress.zstd` I-frame checkpoints and a fixed-stride 16-byte O(1) index.
-- **Non-Destructive Cut Layer**: Step back an entire multi-file edit or rogue `rm -rf` in one command (`reel undo`, `reel last-green`), fork parallel agent tracks (`reel track fork`), drop failed rabbit holes (`reel cut drop`) without losing a byte (recover from Raw Tape anytime), and cherry-pick winning clips.
-- **Instant O(1) Causal Bisect (`reel bisect`)**: Jump straight to the breaking frame, 1-line diff, and recorded agent Intent in microseconds — zero checkouts, zero rebuilds.
-- **Optional Git Compiler (`reel git-export`)**: When you do use Git, ship atomic, human-reviewable Git commits to your existing GitHub/GitLab/CI pipeline.
-- **One-Time Global Install (`PreToolUse` + `PostToolUse` + `--auto-init`)**: Snapshots your files *before* an agent edits or runs bash (so even a rogue deletion with zero Git and zero commits is undoable), auto-ignores `.reel/` globally, and exposes 20 native MCP tools (`reel mcp`).
+- **Rogue `git reset --hard && git clean -fdx` or `rm -rf src/` before committing:** Your black box lives outside the repo (`~/.reel/tapes/`), and `PreToolUse` hooks snapshot your files *before* bash runs. One `reel undo` brings back every deleted or overwritten file — even if you hit `Ctrl-C` mid-command.
+- **Agent "fixes" a failing test by deleting the assertion:** `reel bisect` pinpoints the exact pass → fail edit and agent intent in microseconds; `reel last-green` restores both your code *and* your real tests while deleting stray debug files.
+- **Bad 200-file codemod / formatter sweep:** Multi-file tool sweeps group into one atomic step — one `reel undo` restores all 200 files cleanly (and a 1-file undo in a 200-file repo only touches that 1 file in ~41 ms).
+- **Hardcoded API keys & messy WIP history:** `reel git-export` compiles your clean timeline into normal Git commits while automatically redacting OpenAI, GitHub, AWS, Slack, Google, JWT, and PEM secrets.
 
 ---
 
@@ -62,26 +72,27 @@ reel bench --frames 100000 --keyframe-interval 128 --compare-git --json
 
 ## Universal AI Harness Integration Matrix
 
-Reel exposes a single-binary stdio MCP server (`reel mcp`, 20 native tools) alongside a universal [`skills/reel/SKILL.md`](skills/reel/SKILL.md).
+Reel exposes a single-binary stdio MCP server (`reel mcp`, 21 native tools) alongside a universal [`skills/reel/SKILL.md`](skills/reel/SKILL.md).
 
 | Harness | Transport | Drop-In Config | Notes |
 | :--- | :--- | :--- | :--- |
-| **OpenCode** | Stdio MCP + Skill | [`integrations/opencode/opencode.json`](integrations/opencode/opencode.json) | Local MCP server (`["reel", "mcp"]`, auto-inits in project roots) |
+| **OpenCode** | Stdio MCP + Skill | [`integrations/opencode/opencode.json`](integrations/opencode/opencode.json) | Local MCP server (`["reel", "mcp"]`, auto-inits externally) |
 | **T3 Code / Cursor** | Stdio MCP + Skill | [`integrations/t3code/mcp.json`](integrations/t3code/mcp.json) | Workspace & global MCP config |
 | **Antigravity** | Native Skill + MCP | [`integrations/antigravity/README.md`](integrations/antigravity/README.md) | Copy `skills/reel/SKILL.md` + wire `reel mcp` |
-| **Claude Code** | Stdio MCP + Hooks | [`integrations/claude-code/settings.json`](integrations/claude-code/settings.json) | Global `PostToolUse` hooks run `reel watch --once --auto-init` automatically |
+| **Claude Code** | Stdio MCP + Hooks | [`integrations/claude-code/settings.json`](integrations/claude-code/settings.json) | Global `PreToolUse` + `PostToolUse` hooks capture *before* & after every edit/bash call |
 | **Codex CLI** | Stdio MCP + Skill | [`integrations/codex/config.toml`](integrations/codex/config.toml) | Ready-to-append TOML block |
 | **Git Hooks** | `post-commit` hook | [`integrations/git-hooks/install-hooks.sh`](integrations/git-hooks/install-hooks.sh) | Mirrors human `git commit` checkpoints automatically |
 
 ---
 
-## CLI Cheat Sheet
+## Full CLI Reference
 
 ```bash
-# 1. Zero-init capture & instant human reflexes
-reel watch --once --auto-init   # Auto-init .reel/ inside any project root & snapshot disk
-reel undo                       # Step back 1 edit (or `reel undo 3`, removes rogue files)
+# 1. Human reflexes (zero per-repo setup — black box stored in ~/.reel/tapes/)
+reel undo [N]                   # Step back 1 (or N) atomic agent edits/deletions
+reel redo                       # Reverse the last undo and restore files to disk
 reel last-green                 # Jump straight back to the last passing `reel verify` frame
+reel log                        # Human-readable causal history (alias for `timeline --zoom causal`)
 reel restore --frame 14         # Rewind disk to any exact frame (reversible)
 
 # 2. Fork isolated tracks for parallel agents
@@ -93,20 +104,14 @@ reel intent --track 2 --actor agent-alpha --title "Optimize exponential backoff"
 reel record --track 2 --actor agent-alpha --file src/retry.ts --offset 0 --delete-len 0 --insert "..."
 reel verify --track 2 --actor agent-alpha --status fail --command "npm test" --summary "FAIL burst cap" --duration-ms 27
 
-# 4. Inspect timeline at your desired semantic zoom & scrub any frame
+# 4. Semantic zoom & instant O(1) bisect (zero checkouts, zero rebuilds)
 reel timeline --zoom keystroke   # every edit & tool frame
 reel timeline --zoom causal      # intent-grouped causal blocks
 reel timeline --zoom clip        # exportable Git commit clips
-reel scrub --frame 14 --include-dropped
-
-# 5. Instant O(1) bisect on test failures (zero rebuilds)
 reel bisect --track 2
 
-# 6. Non-destructively drop dead ends & recover anytime
+# 5. Non-destructive cut editing, secret redaction & optional Git export
 reel cut drop --from 4 --to 9 --track 2 --reason "Failed bitshift rabbit hole"
-reel cut recover --from 4 --to 9 --track 2
-
-# 7. Cherry-pick winning clips, redact secrets, and compile to Git
 reel cut cherry-pick --from 10 --to 14 --track 1 --reason "Merge agent-beta fix"
 reel publish --out session-clean.reel
 reel git-export --target ./exported-repo --track 1

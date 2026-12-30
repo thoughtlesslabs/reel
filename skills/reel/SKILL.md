@@ -7,9 +7,10 @@ description: Install, configure, and operate Reel — the Set-and-Forget Causal 
 
 Reel sits directly above Git as a silent, append-only **Raw Tape** (`REEL0001`, `std.compress.zstd` I-frames, 16-byte O(1) seek index) plus a non-destructive **Cut Layer**.
 
-- **Set-and-forget black box (`reel watch --once --auto-init` / `reel watch --auto-init &`):** Works with Git, Jujutsu, Mercurial, SVN, or **no VCS at all** (only skips OS/home root dirs like `/` and `$HOME`). Wiring `PreToolUse` + `PostToolUse` hooks snapshots your files *before* any edit or bash command runs — so even a rogue `rm -rf` before your first commit is caught automatically.
-- **Instant human reflexes (`reel undo`, `reel last-green`, `reel restore --frame N`):** Undo an entire multi-file edit or rogue deletion in one `reel undo` (captures uncaptured disk damage even after a crash/Ctrl-C) or jump straight to the last passing test with `reel last-green`. Undone frames stay 100% recoverable on Raw Tape.
-- **Agent-native superpowers (`reel mcp`):** Single-binary stdio MCP server (20 native tools, auto-initializing in any working directory) so OpenCode, T3 Code, Antigravity, Claude Code, and Codex can fork parallel tracks, record intents & test runs, O(1)-bisect regressions, drop dead ends, undo/restore, and optionally compile clean commits to Git.
+- **External black box (`~/.reel/tapes/`):** Tapes are stored *outside* your working directory by default (zero `.reel/` clutter in your project, and immune to `git clean -fdx`, `git reset --hard`, or `rm -rf`). Works with Git, Jujutsu, Mercurial, SVN, or **no VCS at all** (only skips OS/home roots like `/` and `$HOME`).
+- **Pre-tool protection (`PreToolUse` + `PostToolUse`):** Wiring `reel watch --once --auto-init` on `PreToolUse` snapshots your files *before* any agent edit or bash command runs — so even a rogue `rm -rf` before your first commit is caught automatically.
+- **4 human commands (`reel undo`, `reel redo`, `reel last-green`, `reel log`):** Undo an entire multi-file sweep or rogue deletion in one `reel undo` (even after Ctrl-C), reverse an undo with `reel redo`, jump to the last passing test with `reel last-green`, or view history with `reel log`.
+- **Agent-native superpowers (`reel mcp`):** Single-binary stdio MCP server (21 native tools, auto-initializing externally in any working directory) so OpenCode, T3 Code, Antigravity, Claude Code, and Codex can fork parallel tracks, record intents & test runs, O(1)-bisect regressions, drop dead ends, undo/redo/restore, and optionally compile clean commits to Git.
 
 > **One-sentence setup trigger:** *"Set up Reel from https://github.com/thoughtlesslabs/reel and read its skill."*
 
@@ -39,7 +40,7 @@ reel --version
 
 ## 2. Wire `reel mcp` into Your AI Harness (Once Globally)
 
-Reel ships a single-binary native stdio MCP server (`reel mcp`) that auto-initializes `.reel/` inside any Git/project root on first touch. Configure it once:
+Reel ships a single-binary native stdio MCP server (`reel mcp`) that auto-initializes an external black-box tape (`~/.reel/tapes/<slug>-<hash>/`) on first touch in any working folder. Configure it once:
 
 - **OpenCode** (`~/.config/opencode/opencode.json` or repo `opencode.json`):
   ```json
@@ -63,7 +64,7 @@ Reel ships a single-binary native stdio MCP server (`reel mcp`) that auto-initia
     }
   }
   ```
-- **Claude Code** (`~/.claude/settings.json` or `.claude/settings.json`): register `mcpServers.reel` (`command: "reel"`, `args: ["mcp"]`) plus global `PostToolUse` hooks calling `reel watch --once --auto-init` (see `integrations/claude-code/settings.json`).
+- **Claude Code** (`~/.claude/settings.json` or `.claude/settings.json`): register `mcpServers.reel` (`command: "reel"`, `args: ["mcp"]`) plus global `PreToolUse` + `PostToolUse` hooks calling `reel watch --once --auto-init` (see `integrations/claude-code/settings.json`).
 - **Codex CLI** (`~/.codex/config.toml`):
   ```toml
   [mcp_servers.reel]
@@ -77,19 +78,20 @@ Reel ships a single-binary native stdio MCP server (`reel mcp`) that auto-initia
 
 ## 3. Set-and-Forget Mode & Human Reflexes
 
-With global hooks or `reel mcp` wired up, `.reel/` initializes automatically the first time any project is touched (and never pollutes non-project folders like `$HOME` or `/tmp`). You can also trigger or run the watcher directly:
+With global hooks or `reel mcp` wired up, Reel automatically creates an external tape in `~/.reel/tapes/` the first time any project folder is touched (never creating `.reel/` inside your repo unless you pass `reel init --local`, and never running in OS/home root dirs like `/` or `$HOME`).
 
 ```bash
-reel watch --once --auto-init --actor agent --json   # One-shot hook capture (zero-init)
-reel watch --auto-init &                             # Optional continuous ~3.6 MB watcher
+reel watch --once --auto-init --actor pre-tool --json   # One-shot pre-tool capture (zero-init)
+reel watch --auto-init &                                # Optional continuous ~3.6 MB watcher
 ```
 
-If an agent wrecks the repo, recover in one command:
+If an agent wrecks the repo (even with `git clean -fdx` or `rm -rf`), recover in one command:
 
 ```bash
-reel undo                      # Step back 1 edit (or `reel undo 3`, cleans up rogue files)
+reel undo                      # Undo last agent mistake, 200-file sweep, or `rm -rf` (or `reel undo 3`)
+reel redo                      # Undid too far? Bring the files right back to disk
 reel last-green                # Jump straight back to the latest passing `reel verify` frame
-reel timeline --zoom causal    # Inspect causal frames
+reel log                       # Human-readable causal history (alias for `timeline --zoom causal`)
 reel restore --frame 14        # Restore any exact historical frame
 ```
 

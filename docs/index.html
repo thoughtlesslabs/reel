@@ -3,16 +3,16 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Reel: a set-and-forget flight recorder for AI agents</title>
-  <meta name="description" content="Set-and-forget flight recorder and multi-agent NLE timeline layered on top of Git. Scrub any edit at 14,447 FPS, bisect regressions in microseconds, and compile clean commits to Git. Built in Blood." />
+  <title>Reel — Cmd+Z for coding agents (even after git clean -fdx or rm -rf)</title>
+  <meta name="description" content="Set-and-forget black box for AI coding agents. Snapshots files before every edit or bash command outside your repo. Recover with reel undo, reel redo, or reel last-green. Works with or without Git. Built in Blood." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://thoughtlesslabs.github.io/reel/" />
-  <meta property="og:title" content="Reel: a set-and-forget flight recorder for AI agents" />
-  <meta property="og:description" content="Scrub AI agents at 14,447 FPS. Rewind a wrecked repo in one command. 8,016x faster than Git. Built natively in Blood." />
+  <meta property="og:title" content="Reel — Cmd+Z for coding agents (even after git clean -fdx or rm -rf)" />
+  <meta property="og:description" content="Install once globally. Snapshots files outside your repo before every agent edit or bash command. Recover with reel undo, reel redo, or reel last-green. Built in Blood." />
   <meta property="og:image" content="https://thoughtlesslabs.github.io/reel/assets/reel-poster.png" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="Reel: a set-and-forget flight recorder for AI agents" />
-  <meta name="twitter:description" content="Scrub AI agents at 14,447 FPS. Rewind a wrecked repo in one command. 8,016x faster than Git. Built natively in Blood." />
+  <meta name="twitter:title" content="Reel — Cmd+Z for coding agents (even after git clean -fdx or rm -rf)" />
+  <meta name="twitter:description" content="Install once globally. Snapshots files outside your repo before every agent edit or bash command. Recover with reel undo, reel redo, or reel last-green. Built in Blood." />
   <meta name="twitter:image" content="https://thoughtlesslabs.github.io/reel/assets/reel-poster.png" />
   <style>
     :root {
@@ -807,19 +807,19 @@
       </div>
 
       <p class="hero-lead">
-        a <span class="stamp">set-and-forget</span> flight recorder for AI agents.<br />
-        <span class="stamp s2">scrub any edit</span> at <span class="stamp s3">14,447 FPS</span> and <span class="stamp">rewind</span> in one command.<br />
-        layers on top of <span class="stamp s2">Git</span>. written in <span class="stamp s3">Blood</span>.
+        <span class="stamp">Cmd+Z</span> for coding agents — even after <span class="stamp s2">git clean -fdx</span> or <span class="stamp s3">rm -rf</span>.<br />
+        snapshots your files <span class="stamp">before</span> every agent edit or bash command.<br />
+        stored <span class="stamp s2">outside your repo</span>. works with or without Git. built in <span class="stamp s3">Blood</span>.
       </p>
 
       <p class="hero-note">
-        <strong>zero migration.</strong> keep GitHub, PRs, and CI. install once globally — auto-records inside every project so <code>reel undo</code> and <code>reel last-green</code> always have your back.
+        <strong>install once, forget about it.</strong> zero <code>reel init</code> per repo, zero <code>.reel/</code> clutter in your project. when an agent wrecks uncommitted work, type <code>reel undo</code>, <code>reel redo</code>, or <code>reel last-green</code>.
       </p>
 
       <div class="tabs" role="tablist" aria-label="Install mode">
         <button class="tab" role="tab" aria-selected="true" data-install="agent" type="button">agent</button>
         <button class="tab" role="tab" aria-selected="false" data-install="terminal" type="button">terminal</button>
-        <button class="tab" role="tab" aria-selected="false" data-install="watch" type="button">set &amp; forget</button>
+        <button class="tab" role="tab" aria-selected="false" data-install="watch" type="button">everyday commands</button>
       </div>
 
       <button id="hero-cmd-btn" class="cmd-box" type="button" aria-label="Copy command">
@@ -845,13 +845,13 @@
     <section id="why" class="band">
       <div class="rail">
         <h2>why use it</h2>
-        <p>why wouldn't you just prompt your agent instead?</p>
-        <p>because the exact moment an agent goes off the rails is when it stops following your prompts.</p>
+        <p>Git only protects what you remembered to commit.</p>
+        <p>agents break your code <em>between</em> commits — and right when you need undo, their context is compacted.</p>
       </div>
       <div class="body">
         <div class="tabs" role="tablist" aria-label="Real use cases">
-          <button class="tab why-tab" role="tab" aria-selected="true" data-why="runaway" type="button">runaway agent</button>
-          <button class="tab why-tab" role="tab" aria-selected="false" data-why="review" type="button">blind PR wall</button>
+          <button class="tab why-tab" role="tab" aria-selected="true" data-why="runaway" type="button">git clean / rm -rf</button>
+          <button class="tab why-tab" role="tab" aria-selected="false" data-why="review" type="button">cheating tests</button>
           <button class="tab why-tab" role="tab" aria-selected="false" data-why="parallel" type="button">parallel agents</button>
         </div>
 
@@ -1106,29 +1106,29 @@
       <div class="rail">
         <h2>set &amp; forget</h2>
         <p>install once globally. works with Git, Jujutsu, Mercurial, SVN — or no VCS at all.</p>
-        <p>one 1.4 MB binary. 20 MCP tools. zero Node, Python, or background daemon required.</p>
+        <p>one 1.4 MB binary. 21 MCP tools. tapes live outside your repo in <code>~/.reel/tapes/</code>.</p>
       </div>
       <div class="body">
         <div class="layers">
           <div class="layer-item">
             <span class="layer-tag">layer 0</span>
             <div>
-              <strong>pre- &amp; post-tool hooks (<code>--auto-init</code>)</strong>
-              <p><code>PreToolUse</code> + <code>PostToolUse</code> hooks run <code>reel watch --once --auto-init</code> <em>before</em> and after every edit or bash call — snapshotting your files before a rogue <code>rm -rf</code> can touch them, even with zero Git commits.</p>
+              <strong>external black box + pre-tool hooks</strong>
+              <p><code>PreToolUse</code> + <code>PostToolUse</code> hooks snapshot your files <em>before</em> and after every edit or bash call into <code>~/.reel/tapes/</code> — zero <code>.reel/</code> clutter in your repo, immune to <code>git clean -fdx</code> and <code>rm -rf</code>.</p>
             </div>
           </div>
           <div class="layer-item">
             <span class="layer-tag">layer 1</span>
             <div>
-              <strong>instant human reflexes (<code>reel undo</code> / <code>last-green</code>)</strong>
-              <p>step back an entire multi-file sweep or rogue deletion in one <code>reel undo</code> (even after Ctrl-C), or jump straight to the last passing test with <code>reel last-green</code>.</p>
+              <strong>4 human commands (<code>undo</code> · <code>redo</code> · <code>last-green</code> · <code>log</code>)</strong>
+              <p>reverse a 200-file bad sed sweep or <code>rm -rf</code> in one <code>reel undo</code> (even after Ctrl-C), bring it back with <code>reel redo</code>, or jump straight to your last passing test with <code>reel last-green</code>.</p>
             </div>
           </div>
           <div class="layer-item">
             <span class="layer-tag">layer 2</span>
             <div>
               <strong>agent superpowers (<code>reel mcp</code>)</strong>
-              <p>when you ask an agent to fork 2 tracks, bisect a failure, or compile clean Git commits, all 20 native MCP tools auto-init in any working folder and share the exact same tape.</p>
+              <p>when you ask an agent to fork 2 tracks, bisect a failure, redact secrets, or export clean Git commits, all 21 native MCP tools auto-init externally and share the exact same tape.</p>
             </div>
           </div>
         </div>
@@ -1200,16 +1200,16 @@
         html: '<span class="cmd-line">Set up Reel from <span class="cmd-url">https://github.com/thoughtlesslabs/reel</span> and read its skill.</span>'
       },
       terminal: {
-        raw: 'curl -fsSL https://thoughtlesslabs.github.io/reel/install.sh | sh\nexport PATH="$HOME/.reel/bin:$PATH"\nreel watch --once --auto-init',
+        raw: 'curl -fsSL https://thoughtlesslabs.github.io/reel/install.sh | sh\nexport PATH="$HOME/.reel/bin:$PATH"',
         html: '<span class="cmd-line">curl -fsSL <span class="cmd-url">https://thoughtlesslabs.github.io/reel/install.sh</span> | sh</span>'
             + '<span class="cmd-line">export PATH="$HOME/.reel/bin:$PATH"</span>'
-            + '<span class="cmd-line">reel watch --once --auto-init</span>'
       },
       watch: {
-        raw: "reel watch --auto-init &      # optional continuous 3.6 MB black box\nreel undo                     # step back 1 edit (or `reel undo 3`)\nreel last-green               # jump straight to last passing test frame",
-        html: '<span class="cmd-line">reel watch --auto-init &amp;      <span class="cmd-dim"># optional continuous 3.6 MB black box</span></span>'
-            + '<span class="cmd-line">reel undo                     <span class="cmd-dim"># step back 1 edit (or `reel undo 3`)</span></span>'
-            + '<span class="cmd-line">reel last-green               <span class="cmd-dim"># jump straight to last passing test frame</span></span>'
+        raw: "reel undo             # undo last agent edit, 200-file sweep, or `rm -rf`\nreel redo             # undid too far? bring files right back to disk\nreel last-green       # jump straight to your last passing test run\nreel log              # inspect what changed, who changed it, and why",
+        html: '<span class="cmd-line">reel undo             <span class="cmd-dim"># undo last agent edit, 200-file sweep, or `rm -rf`</span></span>'
+            + '<span class="cmd-line">reel redo             <span class="cmd-dim"># undid too far? bring files right back to disk</span></span>'
+            + '<span class="cmd-line">reel last-green       <span class="cmd-dim"># jump straight to your last passing test run</span></span>'
+            + '<span class="cmd-line">reel log              <span class="cmd-dim"># inspect what changed, who changed it, and why</span></span>'
       }
     };
     let activeInstall = "agent";
@@ -1237,20 +1237,20 @@
     // ---------- Why Use It tabs ----------
     const WHY_CASES = {
       runaway: {
-        summary: "Your coding agent goes off-script during a refactor, overwrites 14 uncommitted files in bash, and loses the working version you had 4 minutes ago.",
+        summary: "You spent 20 minutes writing uncommitted code. An agent runs `git reset --hard && git clean -fdx` (or `rm -rf src/` in a folder with no Git at all) and wipes everything.",
         badTag: "gone forever",
-        bad: "$ git status\n  modified: 14 files (never committed)\n\n$ git checkout -- .\n  -> destroys BOTH the agent's mess\n     AND the good changes from 4 min ago.\n\nAsking the agent to \"undo\" hallucinates\nfrom a compacted context window.",
-        goodTag: "1 command · lossless",
-        good: "# global PostToolUse hook auto-recorded every edit\n$ reel undo\n  Undid 1 step(s): #13 -> #12 (14 written, 2 removed)\n  (dropped #13..#13; 100% recoverable on Raw Tape)\n\n# or jump directly to the last green test run:\n$ reel last-green\n  Restored to last green frame #12 (npm test: 42/42)",
-        verdict: "<strong>Why it beats prompting:</strong> Reel captures changes at the filesystem level even when an agent ignores MCP or forgets what it edited."
+        bad: "$ git reset --hard && git clean -fdx\n  -> 20 minutes of uncommitted edits: GONE\n  -> untracked helper files: GONE\n  -> even in-repo backup folders: GONE\n\nAsking the agent to \"undo\" hallucinates\nfrom a compacted context window.",
+        goodTag: "1 command · external black box",
+        good: "# PreToolUse snapshotted files to ~/.reel/tapes/ BEFORE bash ran\n$ reel undo\n  Undid 1 step(s): #5 -> #2 (2 restored)\n  (run `reel redo` to bring it back)\n\n# 20 mins of uncommitted edits & deleted files are back.\n# Works even if you hit Ctrl-C mid-command or have zero Git.",
+        verdict: "<strong>Why it beats Git &amp; prompting:</strong> Reel's black box lives <em>outside</em> your repo and captures before tools run — so even <code>git clean -fdx</code> or <code>rm -rf</code> can't erase your safety net."
       },
       review: {
-        summary: "An agent hands you a 1,400-line diff across 28 files. One subtle test broke halfway through, and the agent patched around it with a hack.",
-        badTag: "flat text wall",
-        bad: "GitHub PR #412 (+1,412 / -389)\n- Zero visibility into what failed at step 7\n- No link between the edit and agent reasoning\n- Running `git bisect` across WIP commits\n  takes 4+ minutes of checkouts & rebuilds.",
-        goodTag: "O(1) bisect · 99 µs",
-        good: "$ reel bisect --track 2\n  pass=#7 -> fail=#10 (lookup: 99 us)\n  intent #8: \"Switch > to >= on burst cap\"\n\n  - if (hits.length + cost > maxRequests) {\n  + if (hits.length + cost >= maxRequests) {\n\n$ reel cut drop --from 8 --to 12 --track 2\n  dropped dead end (preserved on Raw Tape).",
-        verdict: "<strong>Why it beats flat diffs:</strong> You see the exact failing frame, 1-line diff, and agent intent in microseconds — then drop the rabbit hole before exporting to Git."
+        summary: "An agent breaks your auth check, sees tests fail, then \"fixes\" it by deleting the failing assertions and leaving behind a debug.log and hardcoded API key.",
+        badTag: "silent bug + leak",
+        bad: "Agent: \"Fixed the test failure! 5/5 passing.\"\n- Auth check now accepts ANY non-empty token\n- Real test assertions were silently deleted\n- debug.log + hardcoded sk-live-... key left on disk\n- Zero trace of what was green 5 minutes ago.",
+        goodTag: "O(1) bisect + last-green",
+        good: "$ reel bisect\n  pass=#12 -> fail=#15 (invalid token returned true)\n  intent #13: \"Simplify auth check for speed\"\n\n$ reel last-green\n  Restored to last green #12: 5 restored, 1 removed\n  (auth.mjs + real tests back, debug.log & key gone)",
+        verdict: "<strong>Why it beats flat diffs:</strong> You catch the exact edit that broke auth, jump straight back to the real green test run, and auto-redact secrets before anything ever hits Git."
       },
       parallel: {
         summary: "You want 2 agents to try competing architectures (sliding-window vs token-bucket) on the same repo without fighting over one dirty working tree.",

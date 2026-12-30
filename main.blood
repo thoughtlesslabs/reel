@@ -45,7 +45,7 @@ USAGE:
   reel <command> [options]
 
 COMMANDS:
-  init            [--repo DIR] [--keyframe-interval N] [--json]
+  init            [--repo DIR] [--local] [--keyframe-interval N] [--json]
   track fork      --name NAME [--actor ACTOR] [--from-frame N] [--color HEX] [--repo DIR] [--json]
   track list      [--repo DIR] [--json]
   record          --file PATH [--offset N] [--delete-len N] [--insert TEXT] [--kind patch|keystroke] [--track N] [--actor ACTOR] [--repo DIR] [--json]
@@ -54,6 +54,7 @@ COMMANDS:
   clip            --label LABEL --from N --to N [--track N] [--repo DIR] [--json]
   scrub           --frame N [--include-dropped] [--repo DIR] [--json]
   timeline        [--track N] [--zoom keystroke|causal|clip] [--include-dropped] [--repo DIR] [--json]
+  log             [--track N] [--include-dropped] [--repo DIR] [--json]
   diff            --from N --to N [--repo DIR] [--json]
   bisect          [--track N] [--repo DIR] [--json]
   cut rewind      --to N [--track N] [--reason TEXT] [--repo DIR] [--json]
@@ -64,6 +65,7 @@ COMMANDS:
   watch           [--repo DIR] [--interval-ms N] [--once] [--auto-init] [--track N] [--actor ACTOR] [--json]
   restore         --frame N [--include-dropped] [--repo DIR] [--json]
   undo            [N] [--steps N] [--track N] [--repo DIR] [--json]
+  redo            [--track N] [--repo DIR] [--json]
   last-green      [--track N] [--repo DIR] [--json]
   git-export      --target DIR [--track N] [--repo DIR] [--json]
   git-import      --source DIR [--repo DIR] [--json]
@@ -91,11 +93,16 @@ priv fn dispatch(args: [str]) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.
 
     if cmd == "init" {
         let k = flag_u64(args, "--keyframe-interval", 128)
-        let cfg = reel.engine.init(repo, k)?
+        let cfg = if has_flag(args, "--local") {
+            reel.engine.init_local(repo, k)?
+        } else {
+            reel.engine.init(repo, k)?
+        }
         if as_json {
             return "${std.json.encode(cfg)}\n"
         }
-        return "Initialized Reel repo at $repo (version=${cfg.version}, keyframe_interval=${cfg.keyframe_interval})\n"
+        let store = reel.engine.reel_dir(repo)
+        return "Initialized Reel black box for $repo -> $store (version=${cfg.version}, keyframe_interval=${cfg.keyframe_interval})\n"
     }
 
     if cmd == "track" {
@@ -199,7 +206,7 @@ priv fn dispatch(args: [str]) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.
         return out.to_str() catch { _ => "" }
     }
 
-    if cmd == "timeline" {
+    if cmd == "timeline" || cmd == "log" {
         let tid = flag_u64(args, "--track", 0)
         let zoom = flag_str(args, "--zoom", "causal")
         let inc = has_flag(args, "--include-dropped")
@@ -337,7 +344,7 @@ priv fn dispatch(args: [str]) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.
             if as_json {
                 return "${std.json.encode(res)}\n"
             }
-            let init_note = if res.auto_initialized { " (auto-initialized .reel/)" } else { "" }
+            let init_note = if res.auto_initialized { " (auto-initialized black box)" } else { "" }
             return "Watched $repo$init_note: scanned=${res.scanned}, changed=${res.changed}, frames_recorded=${res.frames_recorded}, latest_frame=#${res.latest_frame}\n"
         }
         reel.engine.watch_loop_auto(repo, tid, actor, interval_ms, auto_init)?
@@ -373,12 +380,22 @@ priv fn dispatch(args: [str]) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.
             return "${std.json.encode(res)}\n"
         }
         let rm_note = if res.files_removed > 0 { ", ${res.files_removed} removed" } else { "" }
-        let drop_note = if res.dropped_to >= res.dropped_from && res.dropped_from > 0 {
-            " (dropped #${res.dropped_from}..#${res.dropped_to}; recover with `reel cut recover --from ${res.dropped_from} --to ${res.dropped_to}`)"
+        let redo_note = if res.dropped_to >= res.dropped_from && res.dropped_from > 0 {
+            " (run `reel redo` to bring it back)"
         } else {
             ""
         }
-        return "Undid ${res.steps} step(s) on track ${res.track_id}: #${res.from_frame} -> #${res.restored_frame} (${res.files_written} written$rm_note)$drop_note\n"
+        return "Undid ${res.steps} step(s) on track ${res.track_id}: #${res.from_frame} -> #${res.restored_frame} (${res.files_written} restored$rm_note)$redo_note\n"
+    }
+
+    if cmd == "redo" {
+        let tid = flag_u64(args, "--track", 0)
+        let res = reel.engine.redo(repo, tid)?
+        if as_json {
+            return "${std.json.encode(res)}\n"
+        }
+        let rm_note = if res.files_removed > 0 { ", ${res.files_removed} removed" } else { "" }
+        return "Redid frames #${res.dropped_from}..#${res.dropped_to} on track ${res.track_id} (${res.files_written} restored$rm_note)\n"
     }
 
     if cmd == "last-green" {
@@ -388,12 +405,12 @@ priv fn dispatch(args: [str]) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.
             return "${std.json.encode(res)}\n"
         }
         let rm_note = if res.files_removed > 0 { ", ${res.files_removed} removed" } else { "" }
-        let drop_note = if res.dropped_to >= res.dropped_from && res.dropped_from > 0 {
-            " (dropped #${res.dropped_from}..#${res.dropped_to}; recover with `reel cut recover --from ${res.dropped_from} --to ${res.dropped_to}`)"
+        let redo_note = if res.dropped_to >= res.dropped_from && res.dropped_from > 0 {
+            " (run `reel redo` to bring back discarded edits)"
         } else {
             ""
         }
-        return "Restored to last green frame #${res.restored_frame} (${res.reason}) on track ${res.track_id}: ${res.files_written} written$rm_note$drop_note\n"
+        return "Restored to last green frame #${res.restored_frame} (${res.reason}) on track ${res.track_id}: ${res.files_written} restored$rm_note$redo_note\n"
     }
 
     if cmd == "mcp" {

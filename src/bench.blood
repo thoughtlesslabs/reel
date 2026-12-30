@@ -185,7 +185,7 @@ pub fn run_bench(
     defer std.r#test.TempDir.close_quiet(move tmp)
     let repo = tmp.path()
 
-    let _ = reel.engine.init(repo, k)?
+    let _ = reel.engine.init_local(repo, k)?
     let session = reel.engine.ReelSession.open(repo)?
 
     // Track per-file lengths locally so edits stay in realistic 4–8 KB source file size range
