@@ -170,6 +170,9 @@ priv fn dispatch(args: [str]) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.
         let actor = flag_str(args, "--actor", "agent")
         let status = flag_str(args, "--status", "pass")
         let command = flag_str(args, "--command", "")
+        if command.len() == 0 {
+            fail reel.model.ReelError.InvalidArg { msg: "verify requires --command CMD (e.g. `reel verify --status pass --command \"npm test\"`)" }
+        }
         let summary = flag_str(args, "--summary", "")
         let dur = flag_u64(args, "--duration-ms", 0)
         let f = reel.engine.record_verify(repo, tid, actor, status, command, summary, dur)?

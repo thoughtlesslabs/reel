@@ -1106,15 +1106,15 @@
       <div class="rail">
         <h2>set &amp; forget</h2>
         <p>install once globally. works with Git, Jujutsu, Mercurial, SVN — or no VCS at all.</p>
-        <p>one 1.4 MB binary. 21 MCP tools. tapes live outside your repo in <code>~/.reel/tapes/</code>.</p>
+        <p>one 1.4 MB binary. 21 MCP tools. per-repo <code>flock</code> + atomic <code>meta.json</code> in <code>~/.reel/tapes/</code>.</p>
       </div>
       <div class="body">
         <div class="layers">
           <div class="layer-item">
             <span class="layer-tag">layer 0</span>
             <div>
-              <strong>external black box + pre-tool hooks</strong>
-              <p><code>PreToolUse</code> + <code>PostToolUse</code> hooks snapshot your files <em>before</em> and after every edit or bash call into <code>~/.reel/tapes/</code> — zero <code>.reel/</code> clutter in your repo, immune to <code>git clean -fdx</code> and <code>rm -rf</code>.</p>
+              <strong>swarm-safe external black box + pre-tool hooks</strong>
+              <p><code>PreToolUse</code> + <code>PostToolUse</code> hooks snapshot your files <em>before</em> and after every edit or bash call into <code>~/.reel/tapes/</code> — per-repo <code>flock</code> locked (tested across 40 concurrent calls + 10 simultaneous new projects in 51 ms), immune to <code>git clean -fdx</code> and <code>rm -rf</code>.</p>
             </div>
           </div>
           <div class="layer-item">

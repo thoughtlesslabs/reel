@@ -156,7 +156,7 @@ priv fn render_scene1(mut g: Gfx, fonts: FontPack, t: f64) {
     let dy1 = (1.0 - p1) * 44.0
 
     // Eyebrow pill
-    let ey_txt = "THE AI CODING BOTTLENECK"
+    let ey_txt = "GIT ONLY SAVES WHAT YOU COMMIT"
     let ey_w = measure_text(fonts, .MonoBold, ey_txt, 13.0, 0.3) + 46.0
     let _ = g.draw_pill(
         fonts, .MonoBold, ey_txt,
@@ -164,12 +164,12 @@ priv fn render_scene1(mut g: Gfx, fonts: FontPack, t: f64) {
         col_crimson(), 0.16, col_crimson(), 0.65, col_crimson(), .Some(col_crimson()), a1,
     )
 
-    // Line 1: YOUR AGENTS WRITE
-    g.draw_text_center(fonts, .SansBold, "YOUR AGENTS WRITE", 640.0, 250.0 + dy1, 56.0, 0.6, col_white(), a1)
+    // Line 1: AGENTS BREAK CODE
+    g.draw_text_center(fonts, .SansBold, "AGENTS BREAK CODE", 640.0, 250.0 + dy1, 56.0, 0.6, col_white(), a1)
 
-    // Line 2: 1,500 LINES (crimson) + IN 30 SECONDS. (white)
-    let part_a = "1,500 LINES"
-    let part_b = " IN 30 SECONDS."
+    // Line 2: BETWEEN (crimson) + YOUR COMMITS. (white)
+    let part_a = "BETWEEN"
+    let part_b = " YOUR COMMITS."
     let wa = measure_text(fonts, .SansBold, part_a, 58.0, 0.5)
     let wb = measure_text(fonts, .SansBold, part_b, 58.0, 0.5)
     let start_x = 640.0 - (wa + wb) * 0.5
@@ -190,16 +190,16 @@ priv fn render_scene1(mut g: Gfx, fonts: FontPack, t: f64) {
         let p2 = sp01(h2_sp, t - 1.65)
         let a2 = clamp01((t - 1.62) / 0.16) * scene_a
         let dy2 = (1.0 - p2) * 38.0
-        g.draw_text_center(fonts, .SansBold, "STOP REVIEWING THEM", 640.0, 444.0 + dy2, 42.0, 0.6, col_text(), a2)
+        g.draw_text_center(fonts, .SansBold, "CMD+Z FOR CODING AGENTS.", 640.0, 444.0 + dy2, 42.0, 0.6, col_text(), a2)
         g.fill_glow(640.0, 496.0 + dy2, 260.0, 56.0, col_amber(), 0.12 * a2)
-        g.draw_text_center(fonts, .SansBold, "LIKE IT'S 2005.", 640.0, 510.0 + dy2, 50.0, 0.8, col_amber(), a2)
+        g.draw_text_center(fonts, .SansBold, "EVEN AFTER RM -RF.", 640.0, 510.0 + dy2, 50.0, 0.8, col_amber(), a2)
 
         // Punchy sub-caption
         let a3 = clamp01((t - 2.15) / 0.30) * scene_a
         g.draw_text_center(
             fonts, .MonoReg,
-            "git diff --stat  ->  +1,482 / -319 across 47 files  ·  zero causal context",
-            640.0, 566.0, 15.0, 0.2, col_slate(), a3 * 0.9,
+            "git reset --hard && git clean -fdx   ->   reel undo   ->   all files back in 41ms",
+            640.0, 566.0, 14.5, 0.2, col_slate(), a3 * 0.9,
         )
     }
 }
@@ -287,7 +287,7 @@ priv fn render_scene2(mut g: Gfx, fonts: FontPack, frame: u64, t: f64) {
     let hdr_y = (1.0 - hdr_p) * -28.0
     g.draw_reel_mark(52.0, 28.0 + hdr_y, 50.0, enter_a)
     g.draw_text(fonts, .SansBold, "REEL", 116.0, 60.0 + hdr_y, 36.0, 1.4, col_white(), enter_a)
-    g.draw_text(fonts, .SansReg, "Flight Recorder + NLE Timeline on top of Git", 116.0, 84.0 + hdr_y, 16.0, 0.2, col_slate(), enter_a)
+    g.draw_text(fonts, .SansReg, "External Black Box (~/.reel/tapes)  ·  Works With or Without Git", 116.0, 84.0 + hdr_y, 16.0, 0.2, col_slate(), enter_a)
 
     // Top-right badge: BUILT IN BLOOD + timecode
     let b_txt = "BUILT IN BLOOD"
@@ -795,17 +795,17 @@ priv fn render_scene5(mut g: Gfx, fonts: FontPack, frame: u64, t: f64) {
     // Eyebrow & Headline
     let hp = sp01(motion.GLIDE.enter, lt)
     let hdy = (1.0 - hp) * 24.0
-    let ey_txt = "DROP-IN FLIGHT RECORDER  ·  ZERO LOCK-IN"
+    let ey_txt = "INSTALL ONCE GLOBALLY  ·  WORKS WITH OR WITHOUT GIT"
     let ey_w = measure_text(fonts, .MonoBold, ey_txt, 12.5, 0.3) + 42.0
     let _ = g.draw_pill(
         fonts, .MonoBold, ey_txt,
         640.0 - ey_w * 0.5, 42.0 + hdy, 28.0, 12.5, 14.0,
         col_crimson(), 0.16, col_crimson(), 0.72, col_crimson(), .Some(col_crimson()), a,
     )
-    g.draw_text_center(fonts, .SansBold, "WORKS WITH EVERY AI HARNESS.", 640.0, 122.0 + hdy, 44.0, 0.6, col_white(), a)
+    g.draw_text_center(fonts, .SansBold, "REEL UNDO. REDO. LAST-GREEN.", 640.0, 122.0 + hdy, 42.0, 0.6, col_white(), a)
 
     // 6-Pill Grid (2 rows x 3 columns, centered)
-    let names: [str; 6] = ["OpenCode", "T3 Code", "Antigravity", "Claude Code", "Codex", "Git"]
+    let names: [str; 6] = ["OpenCode", "T3 Code", "Antigravity", "Claude Code", "Codex", "Git / No-VCS"]
     let dots: [svg.Rgba8; 6] = [col_cyan(), col_amber(), col_crimson(), col_purple(), col_emerald(), col_white()]
     let pw: f64 = 276.0
     let ph: f64 = 56.0
@@ -874,6 +874,6 @@ priv fn render_scene5(mut g: Gfx, fonts: FontPack, frame: u64, t: f64) {
 
         // Site URL + MIT badge
         g.draw_text_center(fonts, .MonoBold, "thoughtlesslabs.github.io/reel", 640.0, fy + 104.0, 23.0, 0.4, col_crimson(), fa)
-        g.draw_text_center(fonts, .SansReg, "github.com/thoughtlesslabs/reel   ·   MIT Open Source   ·   Built in Blood", 640.0, fy + 142.0, 16.0, 0.2, col_slate(), fa)
+        g.draw_text_center(fonts, .SansReg, "21 MCP Tools   ·   Swarm-Safe Flock   ·   MIT   ·   Built in Blood", 640.0, fy + 142.0, 16.0, 0.2, col_slate(), fa)
     }
 }

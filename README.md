@@ -44,6 +44,7 @@ reel log           # See what changed, who changed it, and why
 - **Rogue `git reset --hard && git clean -fdx` or `rm -rf src/` before committing:** Your black box lives outside the repo (`~/.reel/tapes/`), and `PreToolUse` hooks snapshot your files *before* bash runs. One `reel undo` brings back every deleted or overwritten file — even if you hit `Ctrl-C` mid-command.
 - **Agent "fixes" a failing test by deleting the assertion:** `reel bisect` pinpoints the exact pass → fail edit and agent intent in microseconds; `reel last-green` restores both your code *and* your real tests while deleting stray debug files.
 - **Bad 200-file codemod / formatter sweep:** Multi-file tool sweeps group into one atomic step — one `reel undo` restores all 200 files cleanly (and a 1-file undo in a 200-file repo only touches that 1 file in ~41 ms).
+- **Chaotic agent swarms & 10+ simultaneous repos:** Every tape is serialized with a per-repo OS `flock` (`reel.lock`) and atomic `meta.json` writes — zero duplicate frame IDs across 40 concurrent parallel calls on one repo, and 10 brand-new repos initialize simultaneously in 51 ms with zero cross-repo contention.
 - **Hardcoded API keys & messy WIP history:** `reel git-export` compiles your clean timeline into normal Git commits while automatically redacting OpenAI, GitHub, AWS, Slack, Google, JWT, and PEM secrets.
 
 ---

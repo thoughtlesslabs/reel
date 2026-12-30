@@ -179,7 +179,16 @@ pub fn load_meta(repo: str) -> reel.model.RepoMeta needs { std.sys.Fs, std.sys.E
 pub fn save_meta(repo: str, meta: reel.model.RepoMeta) needs { std.sys.Fs, std.sys.Env } fails { reel.model.ReelError } {
     let text = std.json.encode(meta)
     let bytes = std.bytes.of_str(text)
-    std.sys.Fs.write(meta_path(repo), bytes) catch { e => fail map_io(e) }
+    std.sys.Fs.write_atomic(meta_path(repo), bytes.view_of()) catch { e => fail map_io(e) }
+}
+
+priv fn lock_dir(rdir: str) -> std.sys.Fs.Lock needs { std.sys.Fs } fails { reel.model.ReelError } {
+    std.sys.Fs.make_dir_all(rdir) catch { e => fail map_io(e) }
+    std.sys.Fs.lock_path(std.path.join(rdir, "reel.lock"), .Exclusive) catch { e => fail map_io(e) }
+}
+
+priv fn lock_repo(repo: str) -> std.sys.Fs.Lock needs { std.sys.Fs, std.sys.Env } fails { reel.model.ReelError } {
+    lock_dir(reel_dir(repo))?
 }
 
 priv fn find_track_idx(tracks: [reel.model.Track], track_id: u64) -> Option<u64> {
@@ -269,19 +278,26 @@ priv fn init_at_dir(rdir: str, keyframe_interval: u64) -> reel.model.RepoConfig 
         cursors: [main_cursor],
     }
     let text = std.json.encode(meta)
-    std.sys.Fs.write(std.path.join(rdir, "meta.json"), std.bytes.of_str(text)) catch { e => fail map_io(e) }
+    let mbytes = std.bytes.of_str(text)
+    std.sys.Fs.write_atomic(std.path.join(rdir, "meta.json"), mbytes.view_of()) catch { e => fail map_io(e) }
     cfg
 }
 
 /// Initializes a Reel black-box tape (stored externally in `~/.reel/tapes/<slug>-<hash>/` by default so
 /// `git clean -fdx` or `rm -rf` inside the workspace cannot destroy history, or `<repo>/.reel/` if `REEL_LOCAL=1`).
 pub fn init(repo: str, keyframe_interval: u64) -> reel.model.RepoConfig needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { reel.model.ReelError } {
-    init_at_dir(reel_dir(repo), keyframe_interval)?
+    let rdir = reel_dir(repo)
+    let lk = lock_dir(rdir)?
+    defer std.sys.Fs.Lock.release(move lk)
+    init_at_dir(rdir, keyframe_interval)?
 }
 
 /// Explicitly initializes an in-repository `<repo>/.reel/` tape directory.
 pub fn init_local(repo: str, keyframe_interval: u64) -> reel.model.RepoConfig needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
-    init_at_dir(std.path.join(repo, ".reel"), keyframe_interval)?
+    let rdir = std.path.join(repo, ".reel")
+    let lk = lock_dir(rdir)?
+    defer std.sys.Fs.Lock.release(move lk)
+    init_at_dir(rdir, keyframe_interval)?
 }
 
 pub fn track_list(repo: str) -> Vec<reel.model.Track> needs { std.sys.Fs, std.sys.Env } fails { reel.model.ReelError } {
@@ -296,6 +312,8 @@ pub fn track_fork(
     from_frame: u64,
     color: str,
 ) -> reel.model.Track needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { reel.model.ReelError } {
+    let lk = lock_repo(repo)?
+    defer std.sys.Fs.Lock.release(move lk)
     let meta = load_meta(repo)?
     let parent_track_id: u64 = meta.config.active_track
     let resolved_from: u64 = from_frame
@@ -362,6 +380,9 @@ priv fn read_frame_fds(
         fail reel.model.ReelError.CorruptTape { frame_id, reason: "truncated tape record on read" }
     }
     let (frame, _) = reel.codec.decode_record_at_with_scratch(read_buf.view_of(), 0, mut zscratch, mut decomp_buf)?
+    if frame.frame_id != frame_id {
+        fail reel.model.ReelError.CorruptTape { frame_id, reason: "index mismatch: expected frame #$frame_id, got #${frame.frame_id}" }
+    }
     frame
 }
 
@@ -634,6 +655,8 @@ pub fn record(
     insert: str,
     kind: str,
 ) -> reel.model.Frame needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { reel.model.ReelError } {
+    let lk = lock_repo(repo)?
+    defer std.sys.Fs.Lock.release(move lk)
     let s = ReelSession.open(repo)?
     let res = try s.record_edit(track_id, actor, file, offset, delete_len, insert, kind)
     match res {
@@ -648,7 +671,7 @@ pub fn record(
     }
 }
 
-pub fn record_intent(
+priv fn record_intent_unlocked(
     repo: str,
     track_id: u64,
     actor: str,
@@ -678,6 +701,18 @@ pub fn record_intent(
     }
 }
 
+pub fn record_intent(
+    repo: str,
+    track_id: u64,
+    actor: str,
+    title: str,
+    detail: str,
+) -> reel.model.Frame needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { reel.model.ReelError } {
+    let lk = lock_repo(repo)?
+    defer std.sys.Fs.Lock.release(move lk)
+    record_intent_unlocked(repo, track_id, actor, title, detail)?
+}
+
 pub fn record_verify(
     repo: str,
     track_id: u64,
@@ -687,6 +722,8 @@ pub fn record_verify(
     summary: str,
     duration_ms: u64,
 ) -> reel.model.Frame needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { reel.model.ReelError } {
+    let lk = lock_repo(repo)?
+    defer std.sys.Fs.Lock.release(move lk)
     let s = ReelSession.open(repo)?
     let f = reel.model.Frame {
         frame_id: 0,
@@ -719,6 +756,8 @@ pub fn record_clip(
     from_frame: u64,
     to_frame: u64,
 ) -> reel.model.Frame needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { reel.model.ReelError } {
+    let lk = lock_repo(repo)?
+    defer std.sys.Fs.Lock.release(move lk)
     let s = ReelSession.open(repo)?
     let f = reel.model.Frame {
         frame_id: 0,
@@ -1212,6 +1251,8 @@ pub fn bisect(repo: str, track_id: u64) -> reel.model.BisectResult needs { std.s
 }
 
 pub fn cut_rewind(repo: str, track_id: u64, to_frame: u64, reason: str) -> reel.model.CutOp needs { std.sys.Fs, std.sys.Env } fails { reel.model.ReelError } {
+    let lk = lock_repo(repo)?
+    defer std.sys.Fs.Lock.release(move lk)
     let meta = load_meta(repo)?
     let eff_track = if track_id == 0 { meta.config.active_track } else { track_id }
     let _ = ensure_track_exists(meta, eff_track)?
@@ -1227,7 +1268,7 @@ pub fn cut_rewind(repo: str, track_id: u64, to_frame: u64, reason: str) -> reel.
     op
 }
 
-pub fn cut_drop(repo: str, track_id: u64, from_frame: u64, to_frame: u64, reason: str) -> reel.model.CutOp needs { std.sys.Fs, std.sys.Env } fails { reel.model.ReelError } {
+priv fn cut_drop_unlocked(repo: str, track_id: u64, from_frame: u64, to_frame: u64, reason: str) -> reel.model.CutOp needs { std.sys.Fs, std.sys.Env } fails { reel.model.ReelError } {
     let meta = load_meta(repo)?
     let eff_track = if track_id == 0 { meta.config.active_track } else { track_id }
     let _ = ensure_track_exists(meta, eff_track)?
@@ -1245,7 +1286,13 @@ pub fn cut_drop(repo: str, track_id: u64, from_frame: u64, to_frame: u64, reason
     op
 }
 
-pub fn cut_recover(repo: str, track_id: u64, from_frame: u64, to_frame: u64, reason: str) -> reel.model.CutOp needs { std.sys.Fs, std.sys.Env } fails { reel.model.ReelError } {
+pub fn cut_drop(repo: str, track_id: u64, from_frame: u64, to_frame: u64, reason: str) -> reel.model.CutOp needs { std.sys.Fs, std.sys.Env } fails { reel.model.ReelError } {
+    let lk = lock_repo(repo)?
+    defer std.sys.Fs.Lock.release(move lk)
+    cut_drop_unlocked(repo, track_id, from_frame, to_frame, reason)?
+}
+
+priv fn cut_recover_unlocked(repo: str, track_id: u64, from_frame: u64, to_frame: u64, reason: str) -> reel.model.CutOp needs { std.sys.Fs, std.sys.Env } fails { reel.model.ReelError } {
     let meta = load_meta(repo)?
     let eff_track = if track_id == 0 { meta.config.active_track } else { track_id }
     let _ = ensure_track_exists(meta, eff_track)?
@@ -1263,6 +1310,12 @@ pub fn cut_recover(repo: str, track_id: u64, from_frame: u64, to_frame: u64, rea
     op
 }
 
+pub fn cut_recover(repo: str, track_id: u64, from_frame: u64, to_frame: u64, reason: str) -> reel.model.CutOp needs { std.sys.Fs, std.sys.Env } fails { reel.model.ReelError } {
+    let lk = lock_repo(repo)?
+    defer std.sys.Fs.Lock.release(move lk)
+    cut_recover_unlocked(repo, track_id, from_frame, to_frame, reason)?
+}
+
 /// Cherry-picks the changes introduced in `[from_frame..=to_frame]` onto `target_track_id`.
 /// Applies cleanly when target matches base (or file is untouched); emits non-blocking conflict markers otherwise!
 pub fn cut_cherry_pick(
@@ -1272,6 +1325,8 @@ pub fn cut_cherry_pick(
     to_frame: u64,
     reason: str,
 ) -> reel.model.CherryPickResult needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { reel.model.ReelError } {
+    let lk = lock_repo(repo)?
+    defer std.sys.Fs.Lock.release(move lk)
     let meta = load_meta(repo)?
     let eff_target = if target_track_id == 0 { meta.config.active_track } else { target_track_id }
     let ci = ensure_track_exists(meta, eff_target)?
@@ -1492,7 +1547,7 @@ priv fn compute_minimal_patch(old_s: str, new_s: str) -> (u64, u64, str) {
 
 /// Walks text files under `repo` (skipping ignored dirs, binary files, and >512KB files),
 /// diffs against the latest reconstructed snapshot on `track_id`, and appends patch frames for every change.
-pub fn watch_once(
+priv fn watch_once_unlocked(
     repo: str,
     track_id: u64,
     actor: str,
@@ -1707,8 +1762,22 @@ pub fn is_safe_auto_init_dir(repo: str) -> bool needs { std.sys.Fs, std.sys.Env 
     true
 }
 
-/// Initializes `.reel/` automatically when missing (works with or without Git/any VCS).
-/// When `guard_system_roots` is true, silently returns `false` in OS/home root dirs instead of creating stray `.reel/` dirs.
+/// Thread/process-safe single-pass disk snapshot guarded by per-repo exclusive flock (`reel.lock`).
+pub fn watch_once(
+    repo: str,
+    track_id: u64,
+    actor: str,
+) -> reel.model.WatchPassResult needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { reel.model.ReelError } {
+    if !is_initialized(repo) {
+        fail reel.model.ReelError.NotFound { what: "reel repo not initialized at $repo" }
+    }
+    let lk = lock_repo(repo)?
+    defer std.sys.Fs.Lock.release(move lk)
+    watch_once_unlocked(repo, track_id, actor)?
+}
+
+/// Initializes a Reel black-box tape automatically when missing (works with or without Git/any VCS).
+/// When `guard_system_roots` is true, silently returns `false` in OS/home root dirs instead of creating stray tapes.
 pub fn ensure_initialized(repo: str, guard_system_roots: bool) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { reel.model.ReelError } {
     if is_initialized(repo) {
         return false
@@ -1716,33 +1785,45 @@ pub fn ensure_initialized(repo: str, guard_system_roots: bool) -> bool needs { s
     if guard_system_roots && !is_safe_auto_init_dir(repo) {
         return false
     }
-    let _ = init(repo, 128)?
+    let rdir = reel_dir(repo)
+    let lk = lock_dir(rdir)?
+    defer std.sys.Fs.Lock.release(move lk)
+    if is_initialized(repo) {
+        return false
+    }
+    let _ = init_at_dir(rdir, 128)?
     true
 }
 
-/// Single-pass disk snapshot that optionally auto-initializes `.reel/` in any non-system working directory
-/// (works with Git, jj, hg, svn, or no VCS at all). Returns a clean no-op in OS/home root dirs.
+/// Single-pass disk snapshot that optionally auto-initializes an external black-box tape in any non-system directory
+/// (works with Git, jj, hg, svn, or no VCS at all). Fully serialized via per-repo exclusive flock (`reel.lock`).
 pub fn watch_once_auto(
     repo: str,
     track_id: u64,
     actor: str,
     auto_init: bool,
 ) -> reel.model.WatchPassResult needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { reel.model.ReelError } {
-    let did_init = false
-    if auto_init && !is_initialized(repo) {
-        if !is_safe_auto_init_dir(repo) {
-            return reel.model.WatchPassResult {
-                scanned: 0,
-                changed: 0,
-                frames_recorded: 0,
-                latest_frame: 0,
-                auto_initialized: false,
-            }
+    if !auto_init {
+        return watch_once(repo, track_id, actor)?
+    }
+    if !is_initialized(repo) && !is_safe_auto_init_dir(repo) {
+        return reel.model.WatchPassResult {
+            scanned: 0,
+            changed: 0,
+            frames_recorded: 0,
+            latest_frame: 0,
+            auto_initialized: false,
         }
-        let _ = init(repo, 128)?
+    }
+    let rdir = reel_dir(repo)
+    let lk = lock_dir(rdir)?
+    defer std.sys.Fs.Lock.release(move lk)
+    let did_init = false
+    if !is_initialized(repo) {
+        let _ = init_at_dir(rdir, 128)?
         did_init = true
     }
-    let res = watch_once(repo, track_id, actor)?
+    let res = watch_once_unlocked(repo, track_id, actor)?
     reel.model.WatchPassResult {
         scanned: res.scanned,
         changed: res.changed,
@@ -1841,6 +1922,12 @@ pub fn restore(
     frame_id: u64,
     include_dropped: bool,
 ) -> reel.model.RestoreResult needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { reel.model.ReelError } {
+    if !is_initialized(repo) {
+        fail reel.model.ReelError.NotFound { what: "reel repo not initialized at $repo" }
+    }
+    let lk = lock_repo(repo)?
+    defer std.sys.Fs.Lock.release(move lk)
+
     let meta = load_meta(repo)?
     let sc = scrub(repo, frame_id, include_dropped)?
 
@@ -1857,7 +1944,7 @@ pub fn restore(
 
     let (files_written, files_removed) = materialize_snapshot_to_disk(repo, sc.files.view_of(), prev_files.view_of())?
 
-    let _ = record_intent(
+    let _ = record_intent_unlocked(
         repo,
         sc.track_id,
         "human",
@@ -1880,13 +1967,19 @@ pub fn undo(
     track_id: u64,
     steps: u64,
 ) -> reel.model.UndoResult needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { reel.model.ReelError } {
+    if !is_initialized(repo) {
+        fail reel.model.ReelError.NotFound { what: "reel repo not initialized at $repo" }
+    }
+    let lk = lock_repo(repo)?
+    defer std.sys.Fs.Lock.release(move lk)
+
     let pre_meta = load_meta(repo)?
     let eff_track = if track_id == 0 { pre_meta.config.active_track } else { track_id }
     let _ = ensure_track_exists(pre_meta, eff_track)?
     let eff_steps = if steps == 0 { 1 } else { steps }
 
     // Capture any uncaptured disk edits or rogue deletions first so even Ctrl-C before PostToolUse is undoable!
-    let _ = watch_once(repo, eff_track, "pre-undo")?
+    let _ = watch_once_unlocked(repo, eff_track, "pre-undo")?
 
     let meta = load_meta(repo)?
     let frames = read_all_frames(repo)?
@@ -1946,10 +2039,10 @@ pub fn undo(
     if active_tail >= drop_start_frame {
         dropped_from = drop_start_frame
         dropped_to = active_tail
-        let _ = cut_drop(repo, eff_track, dropped_from, dropped_to, "reel undo $eff_steps step(s)")?
+        let _ = cut_drop_unlocked(repo, eff_track, dropped_from, dropped_to, "reel undo $eff_steps step(s)")?
     }
 
-    let _ = record_intent(
+    let _ = record_intent_unlocked(
         repo,
         eff_track,
         "human",
@@ -1976,12 +2069,18 @@ pub fn last_green(
     repo: str,
     track_id: u64,
 ) -> reel.model.UndoResult needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { reel.model.ReelError } {
+    if !is_initialized(repo) {
+        fail reel.model.ReelError.NotFound { what: "reel repo not initialized at $repo" }
+    }
+    let lk = lock_repo(repo)?
+    defer std.sys.Fs.Lock.release(move lk)
+
     let pre_meta = load_meta(repo)?
     let eff_track = if track_id == 0 { pre_meta.config.active_track } else { track_id }
     let _ = ensure_track_exists(pre_meta, eff_track)?
 
     // Preserve any uncaptured disk edits on Raw Tape before rewinding to last green
-    let _ = watch_once(repo, eff_track, "pre-last-green")?
+    let _ = watch_once_unlocked(repo, eff_track, "pre-last-green")?
 
     let meta = load_meta(repo)?
     let frames = read_all_frames(repo)?
@@ -2022,11 +2121,11 @@ pub fn last_green(
     if active_tail > green_frame {
         dropped_from = green_frame + 1
         dropped_to = active_tail
-        let _ = cut_drop(repo, eff_track, dropped_from, dropped_to, "reel last-green ($green_cmd)")?
+        let _ = cut_drop_unlocked(repo, eff_track, dropped_from, dropped_to, "reel last-green ($green_cmd)")?
     }
 
     let detail_note = if green_sum.len() > 0 { "$green_cmd: $green_sum" } else { green_cmd.clone() }
-    let _ = record_intent(
+    let _ = record_intent_unlocked(
         repo,
         eff_track,
         "human",
@@ -2053,6 +2152,12 @@ pub fn redo(
     repo: str,
     track_id: u64,
 ) -> reel.model.UndoResult needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { reel.model.ReelError } {
+    if !is_initialized(repo) {
+        fail reel.model.ReelError.NotFound { what: "reel repo not initialized at $repo" }
+    }
+    let lk = lock_repo(repo)?
+    defer std.sys.Fs.Lock.release(move lk)
+
     let meta = load_meta(repo)?
     let eff_track = if track_id == 0 { meta.config.active_track } else { track_id }
     let ci = ensure_track_exists(meta, eff_track)?
@@ -2090,11 +2195,11 @@ pub fn redo(
         []
     }
 
-    let _ = cut_recover(repo, eff_track, rec_from, rec_to, "reel redo")?
+    let _ = cut_recover_unlocked(repo, eff_track, rec_from, rec_to, "reel redo")?
     let after_sc = scrub(repo, rec_to, false)?
     let (files_written, files_removed) = materialize_snapshot_to_disk(repo, after_sc.files.view_of(), before_files.view_of())?
 
-    let _ = record_intent(
+    let _ = record_intent_unlocked(
         repo,
         eff_track,
         "human",
