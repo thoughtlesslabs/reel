@@ -65,10 +65,13 @@ pub fn git_export(
 
     ensure_git_repo(target_dir)?
 
-    // Collect commit boundaries: prefer active clips; if none, group by intents; else single commit at active head.
+    // Collect commit boundaries: prefer user-created clips (ignoring internal `watch:` batch clips);
+    // if none, group by non-internal intents; else single commit at active head.
     let commit_targets: Vec<(u64, str)> = []
     let skipped_dropped: u64 = 0
     let last_active_fid: u64 = 0
+    let last_active_edit_fid: u64 = 0
+    let last_clip_to: u64 = 0
 
     for f in frames {
         if f.track_id != eff_track {
@@ -79,14 +82,24 @@ pub fn git_export(
             continue
         }
         last_active_fid = f.frame_id
-        if f.kind == "clip" {
+        if f.kind == "patch" || f.kind == "keystroke" || f.kind == "iframe" {
+            last_active_edit_fid = f.frame_id
+        }
+        if f.kind == "clip" && !f.label.starts_with("watch:") {
             let msg = reel.redact.redact_str("reel(clip): ${f.label}")
             commit_targets.push((f.to_frame, msg))
+            if f.to_frame > last_clip_to {
+                last_clip_to = f.to_frame
+            }
         }
     }
 
+    if commit_targets.len() > 0 && last_active_edit_fid > last_clip_to {
+        commit_targets.push((last_active_edit_fid, "reel: changes through frame $last_active_edit_fid"))
+    }
+
     if commit_targets.len() == 0 {
-        // Group by intent boundaries if present
+        // Group by user/agent intent boundaries if present (skipping internal undo/restore markers)
         let pending_title: str = ""
         let pending_fid: u64 = 0
         for f in frames {
@@ -94,16 +107,19 @@ pub fn git_export(
                 continue
             }
             if f.kind == "intent" {
-                if pending_fid > 0 {
-                    let msg = if pending_title.len() > 0 {
-                        reel.redact.redact_str(pending_title)
-                    } else {
-                        "reel: changes through frame $pending_fid"
+                let is_internal = f.title.starts_with("undo ") || f.title.starts_with("restore to ")
+                if !is_internal {
+                    if pending_fid > 0 {
+                        let msg = if pending_title.len() > 0 {
+                            reel.redact.redact_str(pending_title)
+                        } else {
+                            "reel: changes through frame $pending_fid"
+                        }
+                        commit_targets.push((pending_fid, msg))
                     }
-                    commit_targets.push((pending_fid, msg))
+                    pending_title = f.title.clone()
+                    pending_fid = 0
                 }
-                pending_title = f.title.clone()
-                pending_fid = 0
             } else if f.kind == "patch" || f.kind == "keystroke" || f.kind == "iframe" {
                 pending_fid = f.frame_id
             }
