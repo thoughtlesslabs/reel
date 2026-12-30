@@ -1,0 +1,321 @@
+namespace reel_video
+
+/// Deterministic 26.0s 48kHz stereo soundtrack & scene-synced SFX synthesized in pure Blood.
+/// Uses Blood's `audio` package for oscillators, saturation, MIDI pitch math, and WAV encoding.
+pub fn synthesize_soundtrack(duration_s: f64, sample_rate: u32) -> Vec<u8> fails { audio.Error } {
+    let total_frames = (duration_s * sample_rate.to_f64()).to_u64()
+    let sr = sample_rate.to_f32()
+    let samples = Vec.filled<f32>(total_frames * 2, 0.0)
+
+    // 1. Continuous musical bed (120 BPM electronic pulse in D minor: D1 -> Bb0 -> C1 -> A0)
+    //    Subtle dark pulsing sub-bass + stereo airy fifth pad + crisp micro-hat after 4.5s
+    let sub_phase: f32 = 0.0
+    let sub2_phase: f32 = 0.0
+    let pad1_phase: f32 = 0.0
+    let pad2_phase: f32 = 0.0
+    let pad3_phase: f32 = 0.0
+    let noise_seed: u64 = 0x5EED_CAFE_1234_9876
+
+    for i in 0..total_frames {
+        let t = i.to_f32() / sr
+        // Master intro/outro envelope
+        let fade_in = audio.clamp_f32(t / 0.18, 0.0, 1.0)
+        let fade_out = audio.clamp_f32((duration_s.to_f32() - t) / 0.75, 0.0, 1.0)
+        let master_env = fade_in * fade_out
+
+        // Beat grid at 120 BPM (0.5s per beat, 0.25s per eighth note)
+        let beat = t * 2.0
+        let bar = (beat / 4.0).to_i64()
+        let bar_mod = bar % 4
+        // Keep bass punchy in D1/F1/G1/A1 range (36..55 Hz)
+        let bass_midi: f32 = match bar_mod {
+            0 => 26.0 // D1 (36.7 Hz)
+            1 => 29.0 // F1 (43.6 Hz)
+            2 => 31.0 // G1 (49.0 Hz)
+            _ => 33.0 // A1 (55.0 Hz)
+        }
+        let bass_hz = audio.midi_to_hz(bass_midi)
+        sub_phase = audio.wrap01(sub_phase + bass_hz / sr)
+        sub2_phase = audio.wrap01(sub2_phase + (bass_hz * 2.0) / sr)
+
+        // Eighth-note pulse envelope
+        let eighth_pos = (t * 4.0) - (t * 4.0).to_i64().to_f32()
+        let pulse_env = audio.fast_exp(-eighth_pos * 5.2)
+        // Duck slightly during dramatic Scene 3 bisect alert (11.35..12.15)
+        let duck: f32 = if t > 11.35 && t < 12.15 { 0.45 } else { 1.0 }
+        let bed_gain: f32 = if t < 4.5 { 0.16 } else if t < 24.8 { 0.20 } else { 0.12 }
+        let sub_wave = (audio.fast_sin01(sub_phase) * 0.78 + audio.fast_sin01(sub2_phase) * 0.22) * pulse_env * bed_gain * duck
+
+        // Airy dark studio fifth pad (D3 + A3 + E4 -> warm tech tension)
+        let pad_root: f32 = if t >= 14.4 && t < 16.5 {
+            // Warm emerald D major lift on cherry-pick/merge!
+            audio.midi_to_hz(50.0)
+        } else {
+            audio.midi_to_hz(50.0)
+        }
+        let pad_fifth = audio.midi_to_hz(57.0)
+        let pad_top: f32 = if t >= 14.4 && t < 16.5 {
+            audio.midi_to_hz(66.0) // F#4 major sparkle!
+        } else if t >= 22.0 {
+            audio.midi_to_hz(64.0) // E4 add9 resolve
+        } else {
+            audio.midi_to_hz(62.0) // D4
+        }
+        pad1_phase = audio.wrap01(pad1_phase + pad_root / sr)
+        pad2_phase = audio.wrap01(pad2_phase + (pad_fifth * 1.0018) / sr)
+        pad3_phase = audio.wrap01(pad3_phase + (pad_top * 0.9985) / sr)
+
+        let lfo = 0.75 + 0.25 * audio.fast_sin01(audio.wrap01(t * 0.25))
+        let pad_l = (audio.fast_sin01(pad1_phase) * 0.5 + audio.fast_sin01(pad2_phase) * 0.35 + audio.fast_sin01(pad3_phase) * 0.20) * 0.065 * lfo
+        let pad_r = (audio.fast_sin01(pad1_phase) * 0.5 + audio.fast_sin01(pad2_phase) * 0.20 + audio.fast_sin01(pad3_phase) * 0.35) * 0.065 * lfo
+
+        // Subtle crisp 16th-note micro hi-hat pulse in Scenes 2 & 4 (modern motion-design groove)
+        let hat: f32 = 0.0
+        if (t >= 4.75 && t < 11.2) || (t >= 16.75 && t < 21.8) {
+            let step16 = (t * 8.0) - (t * 8.0).to_i64().to_f32()
+            let step_idx = (t * 8.0).to_i64() % 4
+            let accent: f32 = if step_idx == 2 { 0.042 } else { 0.018 }
+            let henv = audio.fast_exp(-step16 * 38.0)
+            let rnd = audio.rng_bipolar(mut noise_seed)
+            hat = rnd * henv * accent
+        }
+
+        // Kick thump on beats during Scenes 2, 4
+        let kick: f32 = 0.0
+        if (t >= 4.5 && t < 11.0) || (t >= 16.5 && t < 22.0) {
+            let bpos = beat - beat.to_i64().to_f32()
+            if bpos < 0.14 {
+                let kenv = audio.fast_exp(-bpos * 24.0)
+                let kfreq = 44.0 + 115.0 * audio.fast_exp(-bpos * 42.0)
+                let kph = audio.wrap01(bpos * kfreq)
+                kick = audio.fast_sin01(kph) * kenv * 0.22
+            }
+        }
+
+        samples[i * 2] = (sub_wave + pad_l + hat * 0.9 + kick) * master_env
+        samples[i * 2 + 1] = (sub_wave + pad_r + hat * 1.1 + kick) * master_env
+    }
+
+    // 2. Scene-synced SFX overlays (layered cleanly onto stereo buffer)
+
+    // Scene 1: Kinetic headline slam impacts at 0.08s and 1.65s
+    add_impact(mut samples, sr, 0.08, 72.0, 0.34, 0.42)
+    add_impact(mut samples, sr, 1.65, 58.0, 0.38, 0.48)
+    // Scene 1: Chaotic rapid Git PR diff scroll ticks (2.0s .. 3.9s)
+    for k in 0..16 {
+        let tk = 1.95 + k.to_f32() * 0.115
+        let pan = -0.3 + (k % 5).to_f32() * 0.15
+        add_tick(mut samples, sr, tk, 1650.0 + (k % 4).to_f32() * 240.0, 0.032, 0.06, pan)
+    }
+
+    // Scene 2: REEL logo lockup harmonic chime + sub drop at 4.52s
+    add_impact(mut samples, sr, 4.52, 65.0, 0.36, 0.36)
+    add_bell_chord(mut samples, sr, 4.55, [587.33, 880.0, 1174.66, 1318.51], 0.95, 0.11)
+    // Track staggered spring-in clicks (5.25s, 5.45s, 5.65s)
+    add_tick(mut samples, sr, 5.25, 1900.0, 0.04, 0.09, -0.35)
+    add_tick(mut samples, sr, 5.45, 2250.0, 0.04, 0.09, 0.0)
+    add_tick(mut samples, sr, 5.65, 2600.0, 0.04, 0.09, 0.35)
+    // Mechanical NLE playhead scrubber ticks across 6.3s .. 10.8s
+    for k in 0..24 {
+        let tk = 6.30 + k.to_f32() * 0.185
+        let pan = -0.55 + (k.to_f32() / 24.0) * 1.10
+        let pitch = 3200.0 + ((k * 3) % 5).to_f32() * 210.0
+        add_tick(mut samples, sr, tk, pitch, 0.018, 0.085, pan)
+    }
+
+    // Scene 3: RED regression warning double-ping at 11.40s & 11.62s
+    add_alert_ping(mut samples, sr, 11.40, 1046.5, 1480.0, 0.24, 0.18)
+    add_alert_ping(mut samples, sr, 11.62, 1046.5, 1480.0, 0.32, 0.20)
+    // Magnetic spring snap whoosh + lock click onto breaking frame F19 at 12.05s
+    add_snap_lock(mut samples, sr, 12.05, 0.28, 0.26)
+    // Non-destructive drop mute slice at 13.45s
+    add_tick(mut samples, sr, 13.45, 920.0, 0.08, 0.16, -0.2)
+    add_tick(mut samples, sr, 13.53, 620.0, 0.09, 0.14, -0.2)
+    // Warm emerald chord swell on cherry-pick & clean git commit (14.45s)
+    add_emerald_swell(mut samples, sr, 14.45, 1.85, 0.18)
+    add_tick(mut samples, sr, 15.25, 2960.0, 0.05, 0.12, 0.25)
+
+    // Scene 4: Benchmark bars popping out (16.6s, 17.15s, 17.7s, 18.25s, 18.8s)
+    add_impact(mut samples, sr, 16.52, 68.0, 0.32, 0.30)
+    let bar_freqs: [f32; 5] = [523.25, 587.33, 659.25, 783.99, 880.0]
+    for b in 0..5 {
+        let tb = 16.95 + b.to_f32() * 0.48
+        add_pluck(mut samples, sr, tb, bar_freqs[b], 0.38, 0.13, -0.3 + b.to_f32() * 0.15)
+    }
+
+    // Scene 5: Harness pills springing in (22.15s .. 22.85s) + clean studio outro hit (24.4s)
+    let pill_freqs: [f32; 6] = [587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66]
+    for p in 0..6 {
+        let tp = 22.18 + p.to_f32() * 0.10
+        add_pluck(mut samples, sr, tp, pill_freqs[p], 0.28, 0.10, -0.45 + p.to_f32() * 0.18)
+    }
+    // Terminal card pop at 23.05s
+    add_tick(mut samples, sr, 23.05, 2400.0, 0.04, 0.10, 0.0)
+    // Punchy outro resolve hit at 24.10s
+    add_impact(mut samples, sr, 24.10, 55.0, 0.45, 0.36)
+    add_bell_chord(mut samples, sr, 24.12, [293.66, 440.0, 587.33, 739.99], 1.65, 0.13)
+
+    // Soft-clip master bus via Blood's `audio.tanh7` for warm studio loudness
+    for i in 0..samples.len() {
+        samples[i] = audio.tanh7(samples[i] * 1.15) * 0.90
+    }
+
+    let buf = audio.Buffer {
+        sample_rate,
+        samples: move samples,
+    }
+    audio.encode_wav_i16(buf)?
+}
+
+priv fn add_impact(mut samples: Vec<f32>, sr: f32, t0: f32, base_hz: f32, dur: f32, amp: f32) {
+    let start = (t0 * sr).to_u64()
+    let len = (dur * sr).to_u64()
+    let max_f = samples.len() / 2
+    let phase: f32 = 0.0
+    for j in 0..len {
+        let idx = start + j
+        if idx >= max_f { break }
+        let dt = j.to_f32() / sr
+        let env = audio.fast_exp(-dt * 9.5) * audio.clamp_f32(dt / 0.004, 0.0, 1.0)
+        let freq = base_hz + base_hz * 2.4 * audio.fast_exp(-dt * 28.0)
+        phase = audio.wrap01(phase + freq / sr)
+        let v = audio.fast_sin01(phase) * env * amp
+        samples[idx * 2] += v
+        samples[idx * 2 + 1] += v
+    }
+}
+
+priv fn add_tick(mut samples: Vec<f32>, sr: f32, t0: f32, hz: f32, dur: f32, amp: f32, pan: f32) {
+    let start = (t0 * sr).to_u64()
+    let len = (dur * sr).to_u64()
+    let max_f = samples.len() / 2
+    let gl = (1.0 - audio.clamp_f32(pan, -1.0, 1.0)) * 0.5 + 0.25
+    let gr = (1.0 + audio.clamp_f32(pan, -1.0, 1.0)) * 0.5 + 0.25
+    let ph1: f32 = 0.0
+    let ph2: f32 = 0.0
+    for j in 0..len {
+        let idx = start + j
+        if idx >= max_f { break }
+        let dt = j.to_f32() / sr
+        let env = audio.fast_exp(-dt * (6.0 / dur)) * audio.clamp_f32(dt / 0.001, 0.0, 1.0)
+        ph1 = audio.wrap01(ph1 + hz / sr)
+        ph2 = audio.wrap01(ph2 + (hz * 1.47) / sr)
+        let v = (audio.fast_sin01(ph1) * 0.72 + audio.fast_sin01(ph2) * 0.28) * env * amp
+        samples[idx * 2] += v * gl
+        samples[idx * 2 + 1] += v * gr
+    }
+}
+
+priv fn add_alert_ping(mut samples: Vec<f32>, sr: f32, t0: f32, hz1: f32, hz2: f32, dur: f32, amp: f32) {
+    let start = (t0 * sr).to_u64()
+    let len = (dur * sr).to_u64()
+    let max_f = samples.len() / 2
+    let p1: f32 = 0.0
+    let p2: f32 = 0.0
+    for j in 0..len {
+        let idx = start + j
+        if idx >= max_f { break }
+        let dt = j.to_f32() / sr
+        let env = audio.fast_exp(-dt * 11.0) * audio.clamp_f32(dt / 0.002, 0.0, 1.0)
+        p1 = audio.wrap01(p1 + hz1 / sr)
+        p2 = audio.wrap01(p2 + hz2 / sr)
+        let fm = audio.fast_sin01(audio.wrap01(p1 + 0.14 * audio.fast_sin01(p2)))
+        let v = (fm * 0.65 + audio.fast_sin01(p2) * 0.35) * env * amp
+        samples[idx * 2] += v * 1.05
+        samples[idx * 2 + 1] += v * 0.95
+    }
+}
+
+priv fn add_snap_lock(mut samples: Vec<f32>, sr: f32, t0: f32, dur: f32, amp: f32) {
+    let start = (t0 * sr).to_u64()
+    let len = (dur * sr).to_u64()
+    let max_f = samples.len() / 2
+    let ph: f32 = 0.0
+    for j in 0..len {
+        let idx = start + j
+        if idx >= max_f { break }
+        let dt = j.to_f32() / sr
+        let env = audio.fast_exp(-dt * 14.0) * audio.clamp_f32(dt / 0.003, 0.0, 1.0)
+        let freq = 220.0 + 1800.0 * audio.fast_exp(-dt * 26.0)
+        ph = audio.wrap01(ph + freq / sr)
+        let v = audio.fast_sin01(ph) * env * amp
+        samples[idx * 2] += v
+        samples[idx * 2 + 1] += v
+    }
+    add_tick(mut samples, sr, t0 + 0.04, 3400.0, 0.025, 0.18, 0.0)
+}
+
+priv fn add_pluck(mut samples: Vec<f32>, sr: f32, t0: f32, hz: f32, dur: f32, amp: f32, pan: f32) {
+    let start = (t0 * sr).to_u64()
+    let len = (dur * sr).to_u64()
+    let max_f = samples.len() / 2
+    let gl = (1.0 - audio.clamp_f32(pan, -1.0, 1.0)) * 0.5 + 0.25
+    let gr = (1.0 + audio.clamp_f32(pan, -1.0, 1.0)) * 0.5 + 0.25
+    let p1: f32 = 0.0
+    let p2: f32 = 0.0
+    for j in 0..len {
+        let idx = start + j
+        if idx >= max_f { break }
+        let dt = j.to_f32() / sr
+        let env = audio.fast_exp(-dt * 8.5) * audio.clamp_f32(dt / 0.003, 0.0, 1.0)
+        p1 = audio.wrap01(p1 + hz / sr)
+        p2 = audio.wrap01(p2 + (hz * 2.0) / sr)
+        let bright = audio.fast_exp(-dt * 18.0)
+        let v = (audio.fast_sin01(p1) * 0.78 + audio.fast_sin01(p2) * 0.22 * bright) * env * amp
+        samples[idx * 2] += v * gl
+        samples[idx * 2 + 1] += v * gr
+    }
+}
+
+priv fn add_bell_chord(mut samples: Vec<f32>, sr: f32, t0: f32, freqs: [f32; 4], dur: f32, amp: f32) {
+    let start = (t0 * sr).to_u64()
+    let len = (dur * sr).to_u64()
+    let max_f = samples.len() / 2
+    let p0: f32 = 0.0
+    let p1: f32 = 0.0
+    let p2: f32 = 0.0
+    let p3: f32 = 0.0
+    for j in 0..len {
+        let idx = start + j
+        if idx >= max_f { break }
+        let dt = j.to_f32() / sr
+        let env = audio.fast_exp(-dt * (3.2 / dur)) * audio.clamp_f32(dt / 0.008, 0.0, 1.0)
+        p0 = audio.wrap01(p0 + freqs[0] / sr)
+        p1 = audio.wrap01(p1 + freqs[1] / sr)
+        p2 = audio.wrap01(p2 + freqs[2] / sr)
+        p3 = audio.wrap01(p3 + freqs[3] / sr)
+        let vl = (audio.fast_sin01(p0) * 0.35 + audio.fast_sin01(p1) * 0.30 + audio.fast_sin01(p2) * 0.20 + audio.fast_sin01(p3) * 0.15) * env * amp
+        let vr = (audio.fast_sin01(p0) * 0.35 + audio.fast_sin01(p1) * 0.18 + audio.fast_sin01(p2) * 0.30 + audio.fast_sin01(p3) * 0.22) * env * amp
+        samples[idx * 2] += vl
+        samples[idx * 2 + 1] += vr
+    }
+}
+
+priv fn add_emerald_swell(mut samples: Vec<f32>, sr: f32, t0: f32, dur: f32, amp: f32) {
+    // Warm Dmaj9 chord swell: D3, A3, E4, F#4, A4
+    let start = (t0 * sr).to_u64()
+    let len = (dur * sr).to_u64()
+    let max_f = samples.len() / 2
+    let p0: f32 = 0.0
+    let p1: f32 = 0.0
+    let p2: f32 = 0.0
+    let p3: f32 = 0.0
+    let p4: f32 = 0.0
+    for j in 0..len {
+        let idx = start + j
+        if idx >= max_f { break }
+        let dt = j.to_f32() / sr
+        let rise = audio.clamp_f32(dt / 0.42, 0.0, 1.0)
+        let fall = audio.clamp_f32((dur - dt) / 0.85, 0.0, 1.0)
+        let env = rise * rise * fall
+        p0 = audio.wrap01(p0 + 146.83 / sr)
+        p1 = audio.wrap01(p1 + 220.00 / sr)
+        p2 = audio.wrap01(p2 + 329.63 / sr)
+        p3 = audio.wrap01(p3 + 369.99 / sr)
+        p4 = audio.wrap01(p4 + 440.80 / sr)
+        let vl = (audio.fast_sin01(p0) * 0.30 + audio.fast_sin01(p1) * 0.24 + audio.fast_sin01(p2) * 0.22 + audio.fast_sin01(p3) * 0.14 + audio.fast_sin01(p4) * 0.10) * env * amp
+        let vr = (audio.fast_sin01(p0) * 0.30 + audio.fast_sin01(p1) * 0.16 + audio.fast_sin01(p2) * 0.18 + audio.fast_sin01(p3) * 0.22 + audio.fast_sin01(p4) * 0.18) * env * amp
+        samples[idx * 2] += vl
+        samples[idx * 2 + 1] += vr
+    }
+}

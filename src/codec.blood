@@ -1,0 +1,312 @@
+namespace reel.codec
+
+pub const TAPE_MAGIC: str = "REEL0001"
+pub const TAPE_HEADER_LEN: u64 = 8
+pub const RECORD_MAGIC: u32 = 0x5245454C // 'REEL'
+pub const RECORD_HEADER_LEN: u64 = 12    // u32 magic + u32 payload_len + u32 crc32
+pub const INDEX_ENTRY_LEN: u64 = 16      // u64 offset + u64 byte_len
+pub const FLAG_ZSTD: u8 = 1
+pub const MAX_DECOMPRESS_BYTES: u64 = 67_108_864 // 64 MiB
+
+@derive(Copy, std.Eq, std.Show)
+pub struct IndexEntry {
+    pub offset: u64
+    pub byte_len: u64
+}
+
+priv fn kind_to_tag(kind: str) -> u8 {
+    match kind {
+        "iframe" => 0,
+        "patch" => 1,
+        "keystroke" => 2,
+        "intent" => 3,
+        "verify" => 4,
+        "clip" => 5,
+        _ => 1,
+    }
+}
+
+priv fn tag_to_kind(tag: u8) -> str fails { reel.model.ReelError } {
+    match tag {
+        0 => "iframe",
+        1 => "patch",
+        2 => "keystroke",
+        3 => "intent",
+        4 => "verify",
+        5 => "clip",
+        _ => fail reel.model.ReelError.CorruptTape { frame_id: 0, reason: "unknown frame kind tag" },
+    }
+}
+
+priv fn push_lp_str(mut b: std.bytes.Bytes, s: str) {
+    b.push_u32_le(s.len().to_u32())
+    b.push_str(s)
+}
+
+priv fn read_lp_str(mut r: std.bytes.Reader, frame_id: u64) -> str fails { reel.model.ReelError } {
+    let .Some(n32) = r.u32_le() else {
+        fail reel.model.ReelError.CorruptTape { frame_id, reason: "truncated string length" }
+    }
+    let n = n32.to_u64()
+    if n == 0 {
+        return ""
+    }
+    let .Some(sl) = r.take(n) else {
+        fail reel.model.ReelError.CorruptTape { frame_id, reason: "truncated string payload" }
+    }
+    let s = std.text.from_utf8_slice(sl) catch {
+        std.Malformed { .. } => fail reel.model.ReelError.CorruptTape { frame_id, reason: "invalid utf-8 string" }
+    }
+    s
+}
+
+/// Encodes a slice of snapshot files into raw binary form before zstd compression.
+priv fn encode_snapshot_raw(files: [reel.model.SnapshotFile], mut buf: std.bytes.Bytes) {
+    buf.clear()
+    buf.push_u32_le(files.len().to_u32())
+    for f in files {
+        push_lp_str(mut buf, f.path)
+        push_lp_str(mut buf, f.content)
+    }
+}
+
+priv fn decode_snapshot_raw(raw: [u8], frame_id: u64) -> Vec<reel.model.SnapshotFile> fails { reel.model.ReelError } {
+    let r = std.bytes.Reader.new(raw)
+    let .Some(cnt32) = r.u32_le() else {
+        fail reel.model.ReelError.CorruptTape { frame_id, reason: "truncated snapshot count" }
+    }
+    let cnt = cnt32.to_u64()
+    let files: Vec<reel.model.SnapshotFile> = Vec.with_capacity(cnt)
+    let i: u64 = 0
+    while i < cnt {
+        let path = read_lp_str(mut r, frame_id)?
+        let content = read_lp_str(mut r, frame_id)?
+        files.push(reel.model.SnapshotFile { path, content })
+        i += 1
+    }
+    files
+}
+
+/// Encodes one Frame into a self-framing binary record with CRC32 and zstd compression on I-frames.
+/// Appends directly into `out` (reusing buffers for zero-churn throughput).
+pub fn encode_record_into(
+    frame: reel.model.Frame,
+    mut scratch: std.compress.zstd.CompressScratch,
+    mut payload: std.bytes.Bytes,
+    mut snap_raw: std.bytes.Bytes,
+    mut zstd_buf: Vec<u8>,
+    mut out: std.bytes.Bytes,
+) {
+    payload.clear()
+    let tag = kind_to_tag(frame.kind)
+    let flags: u8 = if tag == 0 { FLAG_ZSTD } else { 0 }
+    payload.push_byte(flags)
+    payload.push_u64_le(frame.frame_id)
+    payload.push_u64_le(frame.track_id)
+    payload.push_u64_le(frame.timestamp_ns)
+    payload.push_u64_le(frame.iframe_id)
+    payload.push_byte(tag)
+    push_lp_str(mut payload, frame.actor)
+
+    if tag == 0 {
+        // I-frame: zstd-compress the binary snapshot files
+        let snap_slice = frame.snapshot_files.view_of()
+        encode_snapshot_raw(snap_slice, mut snap_raw)
+        let raw_len = snap_raw.len()
+        zstd_buf.clear()
+        let _written = std.compress.zstd.compress_with_scratch_into(snap_raw.view_of(), mut scratch, mut zstd_buf)
+        payload.push_u32_le(raw_len.to_u32())
+        payload.push_u32_le(zstd_buf.len().to_u32())
+        payload.push_bytes(zstd_buf.view_of())
+    } else if tag == 1 || tag == 2 {
+        push_lp_str(mut payload, frame.file)
+        payload.push_u64_le(frame.offset)
+        payload.push_u64_le(frame.delete_len)
+        push_lp_str(mut payload, frame.insert)
+    } else if tag == 3 {
+        push_lp_str(mut payload, frame.title)
+        push_lp_str(mut payload, frame.detail)
+    } else if tag == 4 {
+        push_lp_str(mut payload, frame.status)
+        push_lp_str(mut payload, frame.command)
+        push_lp_str(mut payload, frame.summary)
+        payload.push_u64_le(frame.duration_ms)
+    } else {
+        push_lp_str(mut payload, frame.label)
+        payload.push_u64_le(frame.from_frame)
+        payload.push_u64_le(frame.to_frame)
+    }
+
+    let payload_view = payload.view_of()
+    let crc = std.hash.crc32(payload_view)
+    out.push_u32_le(RECORD_MAGIC)
+    out.push_u32_le(payload_view.len().to_u32())
+    out.push_u32_le(crc)
+    out.push_bytes(payload_view)
+}
+
+/// Convenience wrapper for encoding a single record.
+pub fn encode_record(frame: reel.model.Frame) -> Vec<u8> {
+    let scratch = std.compress.zstd.CompressScratch.new()
+    let payload = std.bytes.Bytes.with_capacity(256)
+    let snap_raw = std.bytes.Bytes.new()
+    let zstd_buf: Vec<u8> = []
+    let out = std.bytes.Bytes.with_capacity(280)
+    encode_record_into(frame, mut scratch, mut payload, mut snap_raw, mut zstd_buf, mut out)
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Decodes a single record starting at byte `at` in `bytes`, verifying magic and CRC32.
+/// Returns `(Frame, total_record_len)`.
+pub fn decode_record_at_with_scratch(
+    bytes: [u8],
+    at: u64,
+    mut zscratch: std.compress.zstd.DecompressScratch,
+    mut decomp_buf: Vec<u8>,
+) -> (reel.model.Frame, u64) fails { reel.model.ReelError } {
+    if at + RECORD_HEADER_LEN > bytes.len() {
+        fail reel.model.ReelError.CorruptTape { frame_id: 0, reason: "truncated record header" }
+    }
+    let magic = std.bytes.load_u32_le(bytes, at)
+    if magic != RECORD_MAGIC {
+        fail reel.model.ReelError.CorruptTape { frame_id: 0, reason: "bad record magic" }
+    }
+    let payload_len = std.bytes.load_u32_le(bytes, at + 4).to_u64()
+    let expected_crc = std.bytes.load_u32_le(bytes, at + 8)
+    let payload_start = at + RECORD_HEADER_LEN
+    let payload_end = payload_start + payload_len
+    if payload_end > bytes.len() {
+        fail reel.model.ReelError.CorruptTape { frame_id: 0, reason: "truncated record payload" }
+    }
+
+    let payload_slice = bytes[payload_start..payload_end]
+    let actual_crc = std.hash.crc32(payload_slice)
+    if actual_crc != expected_crc {
+        // Attempt to read frame_id for diagnostic clarity if payload is long enough
+        let fid: u64 = if payload_len >= 9 { std.bytes.load_u64_le(payload_slice, 1) } else { 0 }
+        fail reel.model.ReelError.CorruptTape { frame_id: fid, reason: "CRC32 mismatch" }
+    }
+
+    let r = std.bytes.Reader.new(payload_slice)
+    let .Some(flags) = r.u8() else {
+        fail reel.model.ReelError.CorruptTape { frame_id: 0, reason: "missing flags" }
+    }
+    let .Some(frame_id) = r.u64_le() else {
+        fail reel.model.ReelError.CorruptTape { frame_id: 0, reason: "missing frame_id" }
+    }
+    let .Some(track_id) = r.u64_le() else {
+        fail reel.model.ReelError.CorruptTape { frame_id, reason: "missing track_id" }
+    }
+    let .Some(timestamp_ns) = r.u64_le() else {
+        fail reel.model.ReelError.CorruptTape { frame_id, reason: "missing timestamp_ns" }
+    }
+    let .Some(iframe_id) = r.u64_le() else {
+        fail reel.model.ReelError.CorruptTape { frame_id, reason: "missing iframe_id" }
+    }
+    let .Some(tag) = r.u8() else {
+        fail reel.model.ReelError.CorruptTape { frame_id, reason: "missing kind tag" }
+    }
+    let kind = tag_to_kind(tag)?
+    let actor = read_lp_str(mut r, frame_id)?
+
+    let frame = reel.model.Frame {
+        frame_id,
+        track_id,
+        timestamp_ns,
+        actor,
+        kind,
+        iframe_id,
+    }
+
+    if tag == 0 {
+        let .Some(raw_len32) = r.u32_le() else {
+            fail reel.model.ReelError.CorruptTape { frame_id, reason: "missing raw snapshot len" }
+        }
+        let .Some(comp_len32) = r.u32_le() else {
+            fail reel.model.ReelError.CorruptTape { frame_id, reason: "missing compressed snapshot len" }
+        }
+        let comp_len = comp_len32.to_u64()
+        let .Some(comp_slice) = r.take(comp_len) else {
+            fail reel.model.ReelError.CorruptTape { frame_id, reason: "truncated compressed snapshot" }
+        }
+        if (flags & FLAG_ZSTD) != 0 {
+            decomp_buf.clear()
+            let max_out = std.num.max(raw_len32.to_u64() + 1024, MAX_DECOMPRESS_BYTES)
+            let _n = std.compress.zstd.decompress_with_scratch_into(comp_slice, max_out, mut zscratch, mut decomp_buf) catch {
+                _ => fail reel.model.ReelError.CorruptTape { frame_id, reason: "zstd decompression failed" }
+            }
+            frame.snapshot_files = decode_snapshot_raw(decomp_buf.view_of(), frame_id)?
+        } else {
+            frame.snapshot_files = decode_snapshot_raw(comp_slice, frame_id)?
+        }
+    } else if tag == 1 || tag == 2 {
+        frame.file = read_lp_str(mut r, frame_id)?
+        let .Some(offset) = r.u64_le() else {
+            fail reel.model.ReelError.CorruptTape { frame_id, reason: "missing offset" }
+        }
+        let .Some(delete_len) = r.u64_le() else {
+            fail reel.model.ReelError.CorruptTape { frame_id, reason: "missing delete_len" }
+        }
+        frame.offset = offset
+        frame.delete_len = delete_len
+        frame.insert = read_lp_str(mut r, frame_id)?
+    } else if tag == 3 {
+        frame.title = read_lp_str(mut r, frame_id)?
+        frame.detail = read_lp_str(mut r, frame_id)?
+    } else if tag == 4 {
+        frame.status = read_lp_str(mut r, frame_id)?
+        frame.command = read_lp_str(mut r, frame_id)?
+        frame.summary = read_lp_str(mut r, frame_id)?
+        let .Some(duration_ms) = r.u64_le() else {
+            fail reel.model.ReelError.CorruptTape { frame_id, reason: "missing duration_ms" }
+        }
+        frame.duration_ms = duration_ms
+    } else {
+        frame.label = read_lp_str(mut r, frame_id)?
+        let .Some(from_frame) = r.u64_le() else {
+            fail reel.model.ReelError.CorruptTape { frame_id, reason: "missing from_frame" }
+        }
+        let .Some(to_frame) = r.u64_le() else {
+            fail reel.model.ReelError.CorruptTape { frame_id, reason: "missing to_frame" }
+        }
+        frame.from_frame = from_frame
+        frame.to_frame = to_frame
+    }
+
+    (frame, RECORD_HEADER_LEN + payload_len)
+}
+
+pub fn decode_record(bytes: [u8]) -> reel.model.Frame fails { reel.model.ReelError } {
+    let zscratch = std.compress.zstd.DecompressScratch.new()
+    let decomp_buf: Vec<u8> = []
+    let (frame, _) = decode_record_at_with_scratch(bytes, 0, mut zscratch, mut decomp_buf)?
+    frame
+}
+
+pub fn encode_index_entry_into(offset: u64, byte_len: u64, mut out: std.bytes.Bytes) {
+    out.push_u64_le(offset)
+    out.push_u64_le(byte_len)
+}
+
+pub fn decode_index_entry(bytes: [u8], at: u64) -> IndexEntry fails { reel.model.ReelError } {
+    if at + INDEX_ENTRY_LEN > bytes.len() {
+        fail reel.model.ReelError.CorruptTape { frame_id: 0, reason: "truncated index entry" }
+    }
+    IndexEntry {
+        offset: std.bytes.load_u64_le(bytes, at),
+        byte_len: std.bytes.load_u64_le(bytes, at + 8),
+    }
+}
+
+pub fn verify_tape_header(bytes: [u8]) fails { reel.model.ReelError } {
+    if bytes.len() < TAPE_HEADER_LEN {
+        fail reel.model.ReelError.CorruptTape { frame_id: 0, reason: "tape shorter than 8-byte header" }
+    }
+    let i: u64 = 0
+    while i < TAPE_HEADER_LEN {
+        if bytes[i] != TAPE_MAGIC.byte(i) {
+            fail reel.model.ReelError.CorruptTape { frame_id: 0, reason: "invalid tape magic header" }
+        }
+        i += 1
+    }
+}

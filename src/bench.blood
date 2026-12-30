@@ -1,0 +1,317 @@
+namespace reel.bench
+
+priv fn map_io(e: std.sys.IoError) -> reel.model.ReelError {
+    reel.model.ReelError.Io { msg: std.text.show(e) }
+}
+
+/// Reads real Peak RSS (`VmHWM`) in KB from Linux `/proc/self/status`.
+pub fn read_peak_rss_kb() -> u64 needs { std.sys.Fs } {
+    let text_opt: Option<str> = try std.sys.Fs.read_text("/proc/self/status")
+    let .Some(text) = text_opt else {
+        return 0
+    }
+    for line in text.lines() {
+        if line.starts_with("VmHWM:") {
+            let trimmed = line[6..].trim()
+            // Extract leading digits before "kB"
+            let digits = std.bytes.Bytes.new()
+            let i: u64 = 0
+            while i < trimmed.len() {
+                let b = trimmed.byte(i)
+                if b >= '0' && b <= '9' {
+                    digits.push_byte(b)
+                } else if digits.len() > 0 {
+                    break
+                }
+                i += 1
+            }
+            let dstr = digits.to_str() catch { _ => "" }
+            let parsed: Option<u64> = try std.num.parse_u64(dstr)
+            if parsed is .Some(kb) {
+                return kb
+            }
+        }
+    }
+    0
+}
+
+priv fn dir_size_bytes(dir: str) -> u64 needs { std.sys.Fs } {
+    let total: u64 = 0
+    let stack: Vec<str> = [dir.clone()]
+    while stack.len() > 0 {
+        let cur = stack.pop() catch { _ => break }
+        let entries_res = try std.sys.Fs.list(cur)
+        let .Ok(entries) = entries_res else {
+            continue
+        }
+        for e in entries {
+            let p = std.path.join(cur, e.name)
+            if e.kind is .Dir {
+                stack.push(p)
+            } else {
+                let st_res = try std.sys.Fs.stat(p)
+                if st_res is .Ok(st) {
+                    total += st.len
+                }
+            }
+        }
+    }
+    total
+}
+
+priv fn percentile_us(sorted_ns: [u64], pct: u64) -> f64 {
+    if sorted_ns.len() == 0 {
+        return 0.0
+    }
+    let idx = ((sorted_ns.len() - 1) * pct) / 100
+    sorted_ns[idx].to_f64() / 1000.0
+}
+
+priv fn bench_file_for(i: u64) -> str {
+    match i % 4 {
+        0 => "src/auth.blood",
+        1 => "src/router.blood",
+        2 => "src/storage.blood",
+        _ => "src/metrics.blood",
+    }
+}
+
+priv fn bench_snippet(i: u64) -> str {
+    let mod_v = i % 8
+    match mod_v {
+        0 => "pub fn handle_req_$i(ctx: Context) -> Result<u64, Error> {\n    let token = ctx.header(\"x-trace\")\n    validate_claims(token, $i)\n}\n",
+        1 => "    let elapsed = clock.now() - start_ns // frame $i\n",
+        2 => "    if retries > 3 { return .Err(.Timeout) } // iter $i\n",
+        3 => "    cache.insert(key_$i, payload_bytes)\n",
+        4 => "    metrics.inc(\"requests_total\", 1) // step $i\n",
+        5 => "    let checksum = std.hash.crc32(frame_data) // #$i\n",
+        6 => "    state.apply_patch(offset: $i, len: 42)\n",
+        _ => "    // checkpoint boundary sync marker $i\n",
+    }
+}
+
+priv fn run_git_comparison(
+    total_frames: u64,
+    reel_capture_ms: f64,
+    reel_disk_bytes: u64,
+) -> reel.model.GitComparison needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process } fails { reel.model.ReelError } {
+    let sample_commits: u64 = 40
+    let tmp = std.r#test.TempDir.with_prefix("reel-git-bench-") catch { e => fail map_io(e) }
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let dir = tmp.path()
+
+    let _ = reel.git_bridge.run_git(dir, ["init"])?
+    let _ = reel.git_bridge.run_git(dir, ["config", "user.name", "Bench"])?
+    let _ = reel.git_bridge.run_git(dir, ["config", "user.email", "bench@reel.local"])?
+    let src_dir = std.path.join(dir, "src")
+    std.sys.Fs.make_dir_all(src_dir) catch { e => fail map_io(e) }
+
+    // Seed the same 4 realistic source files
+    let file_contents: Vec<str> = [
+        "namespace app.auth\n// auth service\n",
+        "namespace app.router\n// router service\n",
+        "namespace app.storage\n// storage engine\n",
+        "namespace app.metrics\n// metrics collector\n",
+    ]
+    let k: u64 = 0
+    while k < 4 {
+        let fp = std.path.join(dir, bench_file_for(k))
+        std.sys.Fs.write(fp, std.bytes.of_str(file_contents[k])) catch { e => fail map_io(e) }
+        k += 1
+    }
+
+    let t0 = std.sys.Clock.now()
+    let i: u64 = 0
+    while i < sample_commits {
+        let fi = i % 4
+        let snip = bench_snippet(i)
+        let cur = file_contents[fi].clone()
+        let next = if cur.len() > 4096 {
+            reel.engine.apply_edit_utf8(cur, 64, 128, snip)
+        } else {
+            reel.engine.apply_edit_utf8(cur, cur.len(), 0, snip)
+        }
+        file_contents[fi] = next.clone()
+        let rel = bench_file_for(fi)
+        let full = std.path.join(dir, rel)
+        std.sys.Fs.write(full, std.bytes.of_str(next)) catch { e => fail map_io(e) }
+        let _ = reel.git_bridge.run_git(dir, ["add", rel])?
+        let _ = reel.git_bridge.run_git(dir, ["commit", "-q", "-m", "edit #$i"])?
+        i += 1
+    }
+    let t1 = std.sys.Clock.now()
+
+    let elapsed_ns = if t1 > t0 { t1 - t0 } else { 1 }
+    let sample_total_ms = elapsed_ns.to_f64() / 1_000_000.0
+    let avg_commit_ms = sample_total_ms / sample_commits.to_f64()
+    let avg_commit_us = avg_commit_ms * 1000.0
+    let git_dir = std.path.join(dir, ".git")
+    let sample_disk_bytes = dir_size_bytes(git_dir)
+
+    let scale = total_frames.to_f64() / sample_commits.to_f64()
+    let extrapolated_total_ms = sample_total_ms * scale
+    let extrapolated_disk_bytes = (sample_disk_bytes.to_f64() * scale).to_u64()
+    let speedup_multiplier = if reel_capture_ms > 0.0 { extrapolated_total_ms / reel_capture_ms } else { 0.0 }
+    let disk_savings_multiplier = if reel_disk_bytes > 0 {
+        extrapolated_disk_bytes.to_f64() / reel_disk_bytes.to_f64()
+    } else {
+        0.0
+    }
+
+    reel.model.GitComparison {
+        sample_commits,
+        sample_total_ms,
+        avg_commit_ms,
+        avg_commit_us,
+        sample_disk_bytes,
+        extrapolated_total_ms,
+        extrapolated_disk_bytes,
+        speedup_multiplier,
+        disk_savings_multiplier,
+    }
+}
+
+/// Real hardware benchmark capturing `frames` edits with zstd I-frames every `keyframe_interval`,
+/// running 1,000 O(1) random-access scrubs, reading `/proc/self/status` `VmHWM`, and optionally comparing real `git commit`.
+pub fn run_bench(
+    frames: u64,
+    keyframe_interval: u64,
+    compare_git: bool,
+) -> reel.model.BenchReport needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process } fails { reel.model.ReelError } {
+    let n = if frames == 0 { 100_000 } else { frames }
+    let k = if keyframe_interval == 0 { 128 } else { keyframe_interval }
+
+    let tmp = std.r#test.TempDir.with_prefix("reel-bench-") catch { e => fail map_io(e) }
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let repo = tmp.path()
+
+    let _ = reel.engine.init(repo, k)?
+    let session = reel.engine.ReelSession.open(repo)?
+
+    // Track per-file lengths locally so edits stay in realistic 4–8 KB source file size range
+    let file_lens: Vec<u64> = [0, 0, 0, 0]
+    let cap_lat_ns: Vec<u64> = Vec.with_capacity(n)
+
+    let cap_start = std.sys.Clock.now()
+    let i: u64 = 0
+    while i < n {
+        let fi = i % 4
+        let fname = bench_file_for(fi)
+        let snip = bench_snippet(i)
+        let cur_len = file_lens[fi]
+        let (off, del_len) = if cur_len > 6144 {
+            let pos = (i * 37) % (cur_len - 128)
+            (pos, 96u64)
+        } else {
+            (cur_len, 0u64)
+        }
+
+        let t0 = std.sys.Clock.now()
+        let _f = session.record_edit(1, "agent-bench", fname, off, del_len, snip.clone(), "patch") catch {
+            e => {
+                let _ = try session.close()
+                fail e
+            }
+        }
+        let t1 = std.sys.Clock.now()
+        let dt = if t1 >= t0 { t1 - t0 } else { 0 }
+        cap_lat_ns.push(dt)
+
+        let next_len = if cur_len >= del_len { cur_len - del_len + snip.len() } else { snip.len() }
+        file_lens[fi] = next_len
+        i += 1
+    }
+    let cap_end = std.sys.Clock.now()
+
+    let total_tape_frames = session.meta.next_frame_id - 1
+    let iframes_emitted = session.iframes_emitted
+    let raw_logical_bytes = session.raw_logical_bytes
+    session.close()?
+
+    let cap_total_ns = if cap_end > cap_start { cap_end - cap_start } else { 1 }
+    let capture_total_ms = cap_total_ns.to_f64() / 1_000_000.0
+    let capture_ops_per_sec = (n.to_f64() * 1_000_000_000.0) / cap_total_ns.to_f64()
+    let capture_avg_us = (cap_total_ns.to_f64() / n.to_f64()) / 1000.0
+
+    cap_lat_ns.sort()
+    let capture_p50_us = percentile_us(cap_lat_ns.view_of(), 50)
+    let capture_p95_us = percentile_us(cap_lat_ns.view_of(), 95)
+    let capture_p99_us = percentile_us(cap_lat_ns.view_of(), 99)
+
+    // Measure actual on-disk compressed tape.bin + index.bin
+    let tape_st = std.sys.Fs.stat(reel.engine.tape_path(repo)) catch { e => fail map_io(e) }
+    let idx_st = std.sys.Fs.stat(reel.engine.index_path(repo)) catch { e => fail map_io(e) }
+    let tape_bytes = tape_st.len
+    let index_bytes = idx_st.len
+    let total_compressed_bytes = tape_bytes + index_bytes
+    let compression_ratio = if total_compressed_bytes > 0 {
+        raw_logical_bytes.to_f64() / total_compressed_bytes.to_f64()
+    } else {
+        1.0
+    }
+
+    // Run 1,000 random-access scrubs across all frames
+    let scrub_samples: u64 = 1000
+    let scrub_lat_ns: Vec<u64> = Vec.with_capacity(scrub_samples)
+    let rng = std.rand.seeded(42)
+    let scrubber = reel.engine.FastScrubber.open(repo)?
+
+    let scrub_sum_ns: u64 = 0
+    let s_i: u64 = 0
+    while s_i < scrub_samples {
+        let target_fid = if total_tape_frames > 0 { rng.below(total_tape_frames) + 1 } else { 1 }
+        let t0 = std.sys.Clock.now()
+        let sc_res = try scrubber.scrub(target_fid, false)
+        let t1 = std.sys.Clock.now()
+        match sc_res {
+            .Ok(_) => (),
+            .Err(e) => {
+                scrubber.close()
+                fail e
+            },
+        }
+        let dt = if t1 >= t0 { t1 - t0 } else { 0 }
+        scrub_lat_ns.push(dt)
+        scrub_sum_ns += dt
+        s_i += 1
+    }
+    scrubber.close()
+
+    scrub_lat_ns.sort()
+    let scrub_avg_us = (scrub_sum_ns.to_f64() / scrub_samples.to_f64()) / 1000.0
+    let scrub_p50_us = percentile_us(scrub_lat_ns.view_of(), 50)
+    let scrub_p99_us = percentile_us(scrub_lat_ns.view_of(), 99)
+    let scrub_fps = if scrub_avg_us > 0.0 { 1_000_000.0 / scrub_avg_us } else { 0.0 }
+
+    let peak_rss_kb = read_peak_rss_kb()
+
+    let git_cmp: Option<reel.model.GitComparison> = if compare_git {
+        .Some(run_git_comparison(n, capture_total_ms, total_compressed_bytes)?)
+    } else {
+        .None
+    }
+
+    reel.model.BenchReport {
+        frames: n,
+        keyframe_interval: k,
+        iframes_emitted,
+        capture_total_ms,
+        capture_ops_per_sec,
+        capture_avg_us,
+        capture_p50_us,
+        capture_p95_us,
+        capture_p99_us,
+        scrub_samples,
+        scrub_avg_us,
+        scrub_p50_us,
+        scrub_p99_us,
+        scrub_fps,
+        raw_logical_bytes,
+        tape_bytes,
+        index_bytes,
+        total_compressed_bytes,
+        compression_ratio,
+        peak_rss_kb,
+        git_comparison: git_cmp,
+    }
+}

@@ -1,0 +1,251 @@
+namespace reel.model
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct RepoConfig {
+    pub version: str = "REEL0001"
+    pub keyframe_interval: u64 = 128
+    pub active_track: u64 = 1
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct Track {
+    pub track_id: u64
+    pub name: str
+    pub actor: str
+    pub parent_frame_id: u64 = 0
+    pub parent_track_id: u64 = 0
+    pub color: str = "#3b82f6"
+    pub created_at_ns: u64 = 0
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct SnapshotFile {
+    pub path: str
+    pub content: str
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct Frame {
+    pub frame_id: u64
+    pub track_id: u64
+    pub timestamp_ns: u64
+    pub actor: str
+    pub kind: str
+    pub iframe_id: u64 = 0
+    pub file: str = ""
+    pub offset: u64 = 0
+    pub delete_len: u64 = 0
+    pub insert: str = ""
+    pub title: str = ""
+    pub detail: str = ""
+    pub status: str = ""
+    pub command: str = ""
+    pub summary: str = ""
+    pub duration_ms: u64 = 0
+    pub label: str = ""
+    pub from_frame: u64 = 0
+    pub to_frame: u64 = 0
+    pub snapshot_files: Vec<SnapshotFile> = []
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct CutOp {
+    pub kind: str
+    pub from_frame: u64
+    pub to_frame: u64
+    pub track_id: u64
+    pub reason: str
+}
+
+@derive(Copy, std.Json, std.Eq, std.Show)
+pub struct TrackCursor {
+    pub track_id: u64
+    pub edit_count: u64 = 0
+    pub last_iframe_id: u64 = 0
+    pub last_frame_id: u64 = 0
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct RepoMeta {
+    pub config: RepoConfig
+    pub next_frame_id: u64 = 1
+    pub next_track_id: u64 = 2
+    pub tracks: Vec<Track> = []
+    pub cuts: Vec<CutOp> = []
+    pub cursors: Vec<TrackCursor> = []
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct ScrubResult {
+    pub frame_id: u64
+    pub track_id: u64
+    pub include_dropped: bool
+    pub replayed_frames: u64
+    pub used_iframe_id: u64
+    pub files: Vec<SnapshotFile>
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct TimelineEntry {
+    pub frame_id: u64
+    pub track_id: u64
+    pub timestamp_ns: u64
+    pub actor: str
+    pub kind: str
+    pub dropped: bool
+    pub summary: str
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct DiffLine {
+    pub op: str
+    pub line_no: u64
+    pub text: str
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct FileDiff {
+    pub path: str
+    pub status: str
+    pub added: u64
+    pub removed: u64
+    pub lines: Vec<DiffLine>
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct DiffResult {
+    pub from_frame: u64
+    pub to_frame: u64
+    pub files: Vec<FileDiff>
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct BisectResult {
+    pub found: bool
+    pub track_id: u64
+    pub last_pass_frame: u64 = 0
+    pub first_fail_frame: u64 = 0
+    pub fail_command: str = ""
+    pub fail_summary: str = ""
+    pub linked_intent_frame: u64 = 0
+    pub linked_intent_title: str = ""
+    pub linked_intent_detail: str = ""
+    pub diff: DiffResult
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct CherryPickResult {
+    pub cut: CutOp
+    pub recorded_frames: Vec<u64>
+    pub conflicts: Vec<str>
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct VerificationProof {
+    pub frame_id: u64
+    pub track_id: u64
+    pub status: str
+    pub command: str
+    pub summary: str
+    pub duration_ms: u64
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct PublishBundle {
+    pub version: str = "REEL0001"
+    pub redacted: bool
+    pub redaction_count: u64
+    pub tracks: Vec<Track>
+    pub cuts: Vec<CutOp>
+    pub frames: Vec<Frame>
+    pub verifications: Vec<VerificationProof>
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct GitExportResult {
+    pub target_dir: str
+    pub track_id: u64
+    pub commits_created: u64
+    pub redaction_count: u64
+    pub skipped_dropped_frames: u64
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct GitImportResult {
+    pub source_dir: str
+    pub commits_imported: u64
+    pub frames_recorded: u64
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct GitComparison {
+    pub sample_commits: u64
+    pub sample_total_ms: f64
+    pub avg_commit_ms: f64
+    pub avg_commit_us: f64
+    pub sample_disk_bytes: u64
+    pub extrapolated_total_ms: f64
+    pub extrapolated_disk_bytes: u64
+    pub speedup_multiplier: f64
+    pub disk_savings_multiplier: f64
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct BenchReport {
+    pub frames: u64
+    pub keyframe_interval: u64
+    pub iframes_emitted: u64
+    pub capture_total_ms: f64
+    pub capture_ops_per_sec: f64
+    pub capture_avg_us: f64
+    pub capture_p50_us: f64
+    pub capture_p95_us: f64
+    pub capture_p99_us: f64
+    pub scrub_samples: u64
+    pub scrub_avg_us: f64
+    pub scrub_p50_us: f64
+    pub scrub_p99_us: f64
+    pub scrub_fps: f64
+    pub raw_logical_bytes: u64
+    pub tape_bytes: u64
+    pub index_bytes: u64
+    pub total_compressed_bytes: u64
+    pub compression_ratio: f64
+    pub peak_rss_kb: u64
+    pub git_comparison: Option<GitComparison> = .None
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct WatchPassResult {
+    pub scanned: u64
+    pub changed: u64
+    pub frames_recorded: u64
+    pub latest_frame: u64
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct RestoreResult {
+    pub restored_frame: u64
+    pub files_written: u64
+}
+
+@derive(std.Eq, std.Show)
+pub enum ReelError {
+    Io { msg: str }
+    CorruptTape { frame_id: u64, reason: str }
+    BadJson { msg: str }
+    NotFound { what: str }
+    InvalidArg { msg: str }
+    GitFailed { msg: str }
+}
+
+pub fn ReelError.message(e: ReelError) -> str {
+    match e {
+        .Io { msg } => "io error: $msg",
+        .CorruptTape { frame_id, reason } => "corrupt tape at frame $frame_id: $reason",
+        .BadJson { msg } => "json error: $msg",
+        .NotFound { what } => "not found: $what",
+        .InvalidArg { msg } => "invalid argument: $msg",
+        .GitFailed { msg } => "git error: $msg",
+    }
+}

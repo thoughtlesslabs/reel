@@ -1,0 +1,461 @@
+namespace reel.mcp
+
+priv fn get_str_arg(args: std.json.Value, key: str, default_val: str) -> str {
+    if args.get_view(key) is .Some(v) {
+        if v.as_str() is .Some(s) {
+            return s
+        }
+    }
+    default_val.clone()
+}
+
+priv fn get_u64_arg(args: std.json.Value, key: str, default_val: u64) -> u64 {
+    if args.get_view(key) is .Some(v) {
+        if v.as_u64() is .Some(n) {
+            return n
+        }
+    }
+    default_val
+}
+
+priv fn get_bool_arg(args: std.json.Value, key: str, default_val: bool) -> bool {
+    if args.get_view(key) is .Some(v) {
+        if v.as_bool() is .Some(b) {
+            return b
+        }
+    }
+    default_val
+}
+
+priv fn write_rpc_ok(id_raw: str, result_raw: str) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("jsonrpc", "2.0")
+    let _ = try w.field_raw("id", id_raw)
+    let _ = try w.field_raw("result", result_raw)
+    w.end_object()
+    w.newline()
+    w.finish()
+}
+
+priv fn write_rpc_err(id_raw: str, code: i64, msg: str) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("jsonrpc", "2.0")
+    let _ = try w.field_raw("id", id_raw)
+    w.field_object("error") { mut e =>
+        e.field_i64("code", code)
+        e.field_str("message", msg)
+    }
+    w.end_object()
+    w.newline()
+    w.finish()
+}
+
+priv fn tool_text_result(payload_json: str, is_error: bool) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_array("content") { mut a =>
+        a.object() { mut item =>
+            item.field_str("type", "text")
+            item.field_str("text", payload_json)
+        }
+    }
+    if is_error {
+        w.field_bool("isError", true)
+    }
+    w.end_object()
+    w.finish()
+}
+
+priv fn write_tool_def(mut a: std.json.Writer, name: str, desc: str, props_json: str, required_json: str) {
+    a.object() { mut t =>
+        t.field_str("name", name)
+        t.field_str("description", desc)
+        t.field_object("inputSchema") { mut s =>
+            s.field_str("type", "object")
+            let _ = try s.field_raw("properties", props_json)
+            let _ = try s.field_raw("required", required_json)
+        }
+    }
+}
+
+priv fn tools_list_result() -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_array("tools") { mut a =>
+        write_tool_def(
+            mut a,
+            "reel_init",
+            "Initialize a Reel causal flight recorder repository (.reel/)",
+            "{\"repo\":{\"type\":\"string\"},\"keyframe_interval\":{\"type\":\"integer\"}}",
+            "[]",
+        )
+        write_tool_def(
+            mut a,
+            "reel_record",
+            "Record a UTF-8 safe file edit frame with automatic zstd I-frame checkpointing",
+            "{\"repo\":{\"type\":\"string\"},\"track_id\":{\"type\":\"integer\"},\"actor\":{\"type\":\"string\"},\"file\":{\"type\":\"string\"},\"offset\":{\"type\":\"integer\"},\"delete_len\":{\"type\":\"integer\"},\"insert\":{\"type\":\"string\"},\"kind\":{\"type\":\"string\"}}",
+            "[\"file\"]",
+        )
+        write_tool_def(
+            mut a,
+            "reel_intent",
+            "Record a causal Intent frame linking agent reasoning to upcoming edits",
+            "{\"repo\":{\"type\":\"string\"},\"track_id\":{\"type\":\"integer\"},\"actor\":{\"type\":\"string\"},\"title\":{\"type\":\"string\"},\"detail\":{\"type\":\"string\"}}",
+            "[\"title\"]",
+        )
+        write_tool_def(
+            mut a,
+            "reel_verify",
+            "Record a Verification frame (pass/fail test or build result)",
+            "{\"repo\":{\"type\":\"string\"},\"track_id\":{\"type\":\"integer\"},\"actor\":{\"type\":\"string\"},\"status\":{\"type\":\"string\"},\"command\":{\"type\":\"string\"},\"summary\":{\"type\":\"string\"},\"duration_ms\":{\"type\":\"integer\"}}",
+            "[\"status\",\"command\"]",
+        )
+        write_tool_def(
+            mut a,
+            "reel_clip",
+            "Mark a named Clip span [from_frame..to_frame] on a track",
+            "{\"repo\":{\"type\":\"string\"},\"track_id\":{\"type\":\"integer\"},\"label\":{\"type\":\"string\"},\"from_frame\":{\"type\":\"integer\"},\"to_frame\":{\"type\":\"integer\"}}",
+            "[\"label\",\"from_frame\",\"to_frame\"]",
+        )
+        write_tool_def(
+            mut a,
+            "reel_scrub",
+            "O(1) seek and materialize workspace state at any frame_id (multi-track lineage aware)",
+            "{\"repo\":{\"type\":\"string\"},\"frame_id\":{\"type\":\"integer\"},\"include_dropped\":{\"type\":\"boolean\"}}",
+            "[\"frame_id\"]",
+        )
+        write_tool_def(
+            mut a,
+            "reel_timeline",
+            "Inspect timeline at keystroke, causal, or clip zoom level",
+            "{\"repo\":{\"type\":\"string\"},\"track_id\":{\"type\":\"integer\"},\"zoom\":{\"type\":\"string\"},\"include_dropped\":{\"type\":\"boolean\"}}",
+            "[]",
+        )
+        write_tool_def(
+            mut a,
+            "reel_diff",
+            "Compute line-level diff between any two frames",
+            "{\"repo\":{\"type\":\"string\"},\"from_frame\":{\"type\":\"integer\"},\"to_frame\":{\"type\":\"integer\"}}",
+            "[\"from_frame\",\"to_frame\"]",
+        )
+        write_tool_def(
+            mut a,
+            "reel_bisect",
+            "Instant scan of Verification frames finding exact pass -> fail transition, diff, and linked Intent",
+            "{\"repo\":{\"type\":\"string\"},\"track_id\":{\"type\":\"integer\"}}",
+            "[]",
+        )
+        write_tool_def(
+            mut a,
+            "reel_track_fork",
+            "Fork a parallel agent track from a parent frame",
+            "{\"repo\":{\"type\":\"string\"},\"name\":{\"type\":\"string\"},\"actor\":{\"type\":\"string\"},\"from_frame\":{\"type\":\"integer\"},\"color\":{\"type\":\"string\"}}",
+            "[\"name\"]",
+        )
+        write_tool_def(
+            mut a,
+            "reel_track_list",
+            "List all tracks in the Reel repository",
+            "{\"repo\":{\"type\":\"string\"}}",
+            "[]",
+        )
+        write_tool_def(
+            mut a,
+            "reel_cut_drop",
+            "Non-destructively drop a range of frames from the active edit",
+            "{\"repo\":{\"type\":\"string\"},\"track_id\":{\"type\":\"integer\"},\"from_frame\":{\"type\":\"integer\"},\"to_frame\":{\"type\":\"integer\"},\"reason\":{\"type\":\"string\"}}",
+            "[\"from_frame\",\"to_frame\"]",
+        )
+        write_tool_def(
+            mut a,
+            "reel_cut_recover",
+            "Recover previously dropped or rewound frames back into the active edit",
+            "{\"repo\":{\"type\":\"string\"},\"track_id\":{\"type\":\"integer\"},\"from_frame\":{\"type\":\"integer\"},\"to_frame\":{\"type\":\"integer\"},\"reason\":{\"type\":\"string\"}}",
+            "[\"from_frame\",\"to_frame\"]",
+        )
+        write_tool_def(
+            mut a,
+            "reel_cut_rewind",
+            "Non-destructively rewind a track to a target frame",
+            "{\"repo\":{\"type\":\"string\"},\"track_id\":{\"type\":\"integer\"},\"to_frame\":{\"type\":\"integer\"},\"reason\":{\"type\":\"string\"}}",
+            "[\"to_frame\"]",
+        )
+        write_tool_def(
+            mut a,
+            "reel_cut_cherry_pick",
+            "Cherry-pick a frame range onto a target track with non-blocking conflict markers",
+            "{\"repo\":{\"type\":\"string\"},\"track_id\":{\"type\":\"integer\"},\"from_frame\":{\"type\":\"integer\"},\"to_frame\":{\"type\":\"integer\"},\"reason\":{\"type\":\"string\"}}",
+            "[\"from_frame\",\"to_frame\"]",
+        )
+        write_tool_def(
+            mut a,
+            "reel_publish",
+            "Export a clean, secret-redacted .reel-bundle.json with verification proofs",
+            "{\"repo\":{\"type\":\"string\"},\"output_path\":{\"type\":\"string\"},\"redact_secrets\":{\"type\":\"boolean\"}}",
+            "[\"output_path\"]",
+        )
+        write_tool_def(
+            mut a,
+            "reel_snapshot",
+            "Run a single-pass black-box disk scan capturing all created, modified, or deleted workspace files as Reel frames",
+            "{\"repo\":{\"type\":\"string\"},\"track_id\":{\"type\":\"integer\"},\"actor\":{\"type\":\"string\"}}",
+            "[]",
+        )
+        write_tool_def(
+            mut a,
+            "reel_restore",
+            "Restore workspace files on disk back to any historical frame_id and record a reversible restore intent",
+            "{\"repo\":{\"type\":\"string\"},\"frame_id\":{\"type\":\"integer\"},\"include_dropped\":{\"type\":\"boolean\"}}",
+            "[\"frame_id\"]",
+        )
+    }
+    w.end_object()
+    w.finish()
+}
+
+priv fn dispatch_tool(
+    name: str,
+    args: std.json.Value,
+    default_repo: str,
+) -> str needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
+    let repo = get_str_arg(args, "repo", default_repo)
+    match name {
+        "reel_init" => {
+            let k = get_u64_arg(args, "keyframe_interval", 128)
+            std.json.encode(reel.engine.init(repo, k)?)
+        },
+        "reel_record" => {
+            let tid = get_u64_arg(args, "track_id", 1)
+            let actor = get_str_arg(args, "actor", "agent")
+            let file = get_str_arg(args, "file", "")
+            let offset = get_u64_arg(args, "offset", 0)
+            let delete_len = get_u64_arg(args, "delete_len", 0)
+            let insert = get_str_arg(args, "insert", "")
+            let kind = get_str_arg(args, "kind", "patch")
+            std.json.encode(reel.engine.record(repo, tid, actor, file, offset, delete_len, insert, kind)?)
+        },
+        "reel_intent" => {
+            let tid = get_u64_arg(args, "track_id", 1)
+            let actor = get_str_arg(args, "actor", "agent")
+            let title = get_str_arg(args, "title", "")
+            let detail = get_str_arg(args, "detail", "")
+            std.json.encode(reel.engine.record_intent(repo, tid, actor, title, detail)?)
+        },
+        "reel_verify" => {
+            let tid = get_u64_arg(args, "track_id", 1)
+            let actor = get_str_arg(args, "actor", "agent")
+            let status = get_str_arg(args, "status", "pass")
+            let command = get_str_arg(args, "command", "")
+            let summary = get_str_arg(args, "summary", "")
+            let duration_ms = get_u64_arg(args, "duration_ms", 0)
+            std.json.encode(reel.engine.record_verify(repo, tid, actor, status, command, summary, duration_ms)?)
+        },
+        "reel_clip" => {
+            let tid = get_u64_arg(args, "track_id", 1)
+            let label = get_str_arg(args, "label", "clip")
+            let from_f = get_u64_arg(args, "from_frame", 1)
+            let to_f = get_u64_arg(args, "to_frame", 1)
+            std.json.encode(reel.engine.record_clip(repo, tid, label, from_f, to_f)?)
+        },
+        "reel_scrub" => {
+            let fid = get_u64_arg(args, "frame_id", 0)
+            let inc = get_bool_arg(args, "include_dropped", false)
+            std.json.encode(reel.engine.scrub(repo, fid, inc)?)
+        },
+        "reel_timeline" => {
+            let tid = get_u64_arg(args, "track_id", 0)
+            let zoom = get_str_arg(args, "zoom", "causal")
+            let inc = get_bool_arg(args, "include_dropped", false)
+            std.json.encode(reel.engine.timeline(repo, tid, zoom, inc)?)
+        },
+        "reel_diff" => {
+            let from_f = get_u64_arg(args, "from_frame", 0)
+            let to_f = get_u64_arg(args, "to_frame", 0)
+            std.json.encode(reel.engine.diff(repo, from_f, to_f)?)
+        },
+        "reel_bisect" => {
+            let tid = get_u64_arg(args, "track_id", 0)
+            std.json.encode(reel.engine.bisect(repo, tid)?)
+        },
+        "reel_track_fork" => {
+            let tname = get_str_arg(args, "name", "fork")
+            let actor = get_str_arg(args, "actor", "agent")
+            let from_f = get_u64_arg(args, "from_frame", 0)
+            let color = get_str_arg(args, "color", "#10b981")
+            std.json.encode(reel.engine.track_fork(repo, tname, actor, from_f, color)?)
+        },
+        "reel_track_list" => {
+            std.json.encode(reel.engine.track_list(repo)?)
+        },
+        "reel_cut_drop" => {
+            let tid = get_u64_arg(args, "track_id", 0)
+            let from_f = get_u64_arg(args, "from_frame", 0)
+            let to_f = get_u64_arg(args, "to_frame", 0)
+            let reason = get_str_arg(args, "reason", "dropped")
+            std.json.encode(reel.engine.cut_drop(repo, tid, from_f, to_f, reason)?)
+        },
+        "reel_cut_recover" => {
+            let tid = get_u64_arg(args, "track_id", 0)
+            let from_f = get_u64_arg(args, "from_frame", 0)
+            let to_f = get_u64_arg(args, "to_frame", 0)
+            let reason = get_str_arg(args, "reason", "recovered")
+            std.json.encode(reel.engine.cut_recover(repo, tid, from_f, to_f, reason)?)
+        },
+        "reel_cut_rewind" => {
+            let tid = get_u64_arg(args, "track_id", 0)
+            let to_f = get_u64_arg(args, "to_frame", 0)
+            let reason = get_str_arg(args, "reason", "rewound")
+            std.json.encode(reel.engine.cut_rewind(repo, tid, to_f, reason)?)
+        },
+        "reel_cut_cherry_pick" => {
+            let tid = get_u64_arg(args, "track_id", 0)
+            let from_f = get_u64_arg(args, "from_frame", 0)
+            let to_f = get_u64_arg(args, "to_frame", 0)
+            let reason = get_str_arg(args, "reason", "cherry-pick")
+            std.json.encode(reel.engine.cut_cherry_pick(repo, tid, from_f, to_f, reason)?)
+        },
+        "reel_publish" => {
+            let out_path = get_str_arg(args, "output_path", "export.reel-bundle.json")
+            let redact = get_bool_arg(args, "redact_secrets", true)
+            std.json.encode(reel.engine.publish(repo, out_path, redact)?)
+        },
+        "reel_snapshot" => {
+            let tid = get_u64_arg(args, "track_id", 0)
+            let actor = get_str_arg(args, "actor", "watcher")
+            std.json.encode(reel.engine.watch_once(repo, tid, actor)?)
+        },
+        "reel_restore" => {
+            let fid = get_u64_arg(args, "frame_id", 0)
+            let inc = get_bool_arg(args, "include_dropped", false)
+            std.json.encode(reel.engine.restore(repo, fid, inc)?)
+        },
+        _ => fail reel.model.ReelError.NotFound { what: "unknown tool '$name'" },
+    }
+}
+
+/// Handles a single JSON-RPC 2.0 request line, returning `Option<str>` (`None` for notifications).
+pub fn handle_line(
+    line: str,
+    default_repo: str,
+) -> Option<str> needs { std.sys.Fs, std.sys.Clock } {
+    let trimmed = line.trim()
+    if trimmed.len() == 0 {
+        return .None
+    }
+    let val_res = try std.json.Value.parse(trimmed)
+    let .Ok(req) = val_res else {
+        return .Some(write_rpc_err("null", -32700, "Parse error: invalid JSON"))
+    }
+
+    let id_opt = req.get_view("id")
+    let has_id = id_opt.is_some()
+    let id_raw = if id_opt is .Some(idv) { idv.encode() } else { "null" }
+
+    let method = if req.get_view("method") is .Some(mv) {
+        mv.as_str() ?? ""
+    } else {
+        ""
+    }
+
+    if method == "notifications/initialized" || method == "notifications/cancelled" {
+        return .None
+    }
+    if !has_id {
+        return .None
+    }
+
+    if method == "initialize" {
+        let w = std.json.Writer.new()
+        w.begin_object()
+        w.field_str("protocolVersion", "2024-11-05")
+        w.field_object("capabilities") { mut c =>
+            c.field_object("tools") { mut _t => () }
+        }
+        w.field_object("serverInfo") { mut s =>
+            s.field_str("name", "reel")
+            s.field_str("version", "0.1.0")
+        }
+        w.end_object()
+        return .Some(write_rpc_ok(id_raw, w.finish()))
+    }
+
+    if method == "ping" {
+        return .Some(write_rpc_ok(id_raw, "{}"))
+    }
+
+    if method == "tools/list" {
+        return .Some(write_rpc_ok(id_raw, tools_list_result()))
+    }
+
+    if method == "tools/call" {
+        let .Some(params) = req.get_view("params") else {
+            return .Some(write_rpc_err(id_raw, -32602, "missing params"))
+        }
+        let tool_name = if params.get_view("name") is .Some(nv) {
+            nv.as_str() ?? ""
+        } else {
+            ""
+        }
+        let empty_obj = std.json.Value.parse("{}") catch { _ => return .Some(write_rpc_err(id_raw, -32603, "internal json error")) }
+        let args_val = if params.get_view("arguments") is .Some(av) {
+            std.json.Value.parse(av.encode()) catch { _ => empty_obj }
+        } else {
+            empty_obj
+        }
+
+        let res = try dispatch_tool(tool_name, args_val, default_repo)
+        let body = match res {
+            .Ok(json_out) => tool_text_result(json_out, false),
+            .Err(e) => tool_text_result(e.message(), true),
+        }
+        return .Some(write_rpc_ok(id_raw, body))
+    }
+
+    .Some(write_rpc_err(id_raw, -32601, "Method not found: $method"))
+}
+
+/// Runs the newline-delimited JSON-RPC 2.0 MCP server over stdin/stdout until EOF.
+pub fn serve_stdio(default_repo: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let buf = std.bytes.Bytes.with_capacity(4096)
+    let pending = std.bytes.Bytes.with_capacity(4096)
+
+    while true {
+        buf.clear()
+        let n = std.sys.Stdio.read_in(mut buf)?
+        if n == 0 {
+            // Process any trailing line without newline
+            if pending.len() > 0 {
+                let tail = pending.to_str() catch { _ => "" }
+                if handle_line(tail, default_repo) is .Some(resp) {
+                    std.sys.Stdio.write_out(std.bytes.of_str(resp).view_of())?
+                }
+            }
+            break
+        }
+        pending.push_bytes(buf.view_of())
+
+        // Extract complete newline-terminated lines
+        while true {
+            let pv = pending.view_of()
+            let nl_opt: Option<u64> = .None
+            let i: u64 = 0
+            while i < pv.len() {
+                if pv[i] == '\n' {
+                    nl_opt = .Some(i)
+                    break
+                }
+                i += 1
+            }
+            let .Some(nl_idx) = nl_opt else {
+                break
+            }
+            let line = pending.to_str_range(0, nl_idx) catch { _ => "" }
+            pending.consume(nl_idx + 1)
+            if handle_line(line, default_repo) is .Some(resp) {
+                std.sys.Stdio.write_out(std.bytes.of_str(resp).view_of())?
+            }
+        }
+    }
+}

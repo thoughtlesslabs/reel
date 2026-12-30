@@ -1,0 +1,84 @@
+namespace reel_video
+
+pub struct Metrics {
+    pub capture_val: str
+    pub capture_sub: str
+    pub capture_git: str
+    pub scrub_val: str
+    pub scrub_sub: str
+    pub scrub_git: str
+    pub bisect_val: str
+    pub bisect_sub: str
+    pub bisect_git: str
+    pub ram_val: str
+    pub ram_sub: str
+    pub ram_git: str
+    pub export_val: str
+    pub export_sub: str
+    pub export_git: str
+}
+
+pub fn Metrics.default() -> Metrics {
+    Metrics {
+        capture_val: "100,000+ ops/sec",
+        capture_sub: "Sub-µs per edit capture",
+        capture_git: "~150 commits/sec",
+        scrub_val: "10,000+ FPS",
+        scrub_sub: "Instant O(1) timeline seek",
+        scrub_git: "~12 FPS (git checkout)",
+        bisect_val: "< 100 µs",
+        bisect_sub: "Zero checkouts · Zero rebuilds",
+        bisect_git: "Minutes (git bisect)",
+        ram_val: "< 8 MB RAM",
+        ram_sub: "Single native Blood binary",
+        ram_git: "600+ MB (Electron / IDE)",
+        export_val: "100% Clean Git",
+        export_sub: "Non-destructive tape → clean commits",
+        export_git: "WIP commit soup",
+    }
+}
+
+pub fn load_metrics(path: str) -> Metrics needs { std.sys.Fs } {
+    let m = Metrics.default()
+    if !(std.sys.Fs.exists(path) ?? false) {
+        return m
+    }
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return m
+        std.Malformed { .. } => return m
+    }
+    let lines = text.lines()
+    for i in 0..lines.len() {
+        let line = lines[i].trim()
+        if line.is_empty() || line.starts_with("#") {
+            continue
+        }
+        let eq_pos = line.find("=") catch {
+            NotFound => continue
+        }
+        let key = line[0..eq_pos].trim()
+        let val = line[eq_pos + 1..line.len()].trim()
+        if val.is_empty() {
+            continue
+        }
+        match key {
+            "capture_val" => m.capture_val = val
+            "capture_sub" => m.capture_sub = val
+            "capture_git" => m.capture_git = val
+            "scrub_val" => m.scrub_val = val
+            "scrub_sub" => m.scrub_sub = val
+            "scrub_git" => m.scrub_git = val
+            "bisect_val" => m.bisect_val = val
+            "bisect_sub" => m.bisect_sub = val
+            "bisect_git" => m.bisect_git = val
+            "ram_val" => m.ram_val = val
+            "ram_sub" => m.ram_sub = val
+            "ram_git" => m.ram_git = val
+            "export_val" => m.export_val = val
+            "export_sub" => m.export_sub = val
+            "export_git" => m.export_git = val
+            _ => ()
+        }
+    }
+    m
+}

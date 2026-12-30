@@ -1,0 +1,236 @@
+namespace reel.git_bridge
+
+priv fn map_io(e: std.sys.IoError) -> reel.model.ReelError {
+    reel.model.ReelError.Io { msg: std.text.show(e) }
+}
+
+pub fn run_git(cwd: str, args: Vec<str>) -> str needs { std.sys.Process } fails { reel.model.ReelError } {
+    let cmd = std.sys.command("git")
+    cmd.args = args.clone()
+    cmd.cwd = cwd.clone()
+    let out = std.sys.Process.run(cmd) catch {
+        std.sys.IoError { .. } => fail reel.model.ReelError.GitFailed { msg: "failed to spawn git in $cwd" },
+        std.sys.Nonzero { output } => fail reel.model.ReelError.GitFailed { msg: "git failed: ${output.stderr.trim()}" },
+    }
+    out.stdout
+}
+
+priv fn ensure_git_repo(target_dir: str) needs { std.sys.Fs, std.sys.Process } fails { reel.model.ReelError } {
+    std.sys.Fs.make_dir_all(target_dir) catch { e => fail map_io(e) }
+    let git_dir = std.path.join(target_dir, ".git")
+    let has_git = std.sys.Fs.exists(git_dir) catch { e => fail map_io(e) }
+    if !has_git {
+        let _ = run_git(target_dir, ["init"])?
+    }
+    let _ = run_git(target_dir, ["config", "user.name", "Reel Export"])?
+    let _ = run_git(target_dir, ["config", "user.email", "reel@thoughtlesslabs.dev"])?
+}
+
+priv fn write_snapshot_to_dir(
+    target_dir: str,
+    files: [reel.model.SnapshotFile],
+    redact_secrets: bool,
+) -> u64 needs { std.sys.Fs } fails { reel.model.ReelError } {
+    let redactions: u64 = 0
+    for sf in files {
+        let dest = std.path.join(target_dir, sf.path)
+        let parent_res = try std.path.parent(dest)
+        if parent_res is .Ok(p) {
+            if p.len() > 0 {
+                std.sys.Fs.make_dir_all(p) catch { e => fail map_io(e) }
+            }
+        }
+        let body = if redact_secrets {
+            let r = reel.redact.redact(sf.content)
+            redactions += r.count
+            r.text
+        } else {
+            sf.content.clone()
+        }
+        std.sys.Fs.write(dest, std.bytes.of_str(body)) catch { e => fail map_io(e) }
+    }
+    redactions
+}
+
+/// Compiles active Cut clips (secret-redacted, skipping dropped rabbit holes) into clean real Git commits.
+pub fn git_export(
+    repo: str,
+    target_dir: str,
+    track_id: u64,
+) -> reel.model.GitExportResult needs { std.sys.Fs, std.sys.Process } fails { reel.model.ReelError } {
+    let meta = reel.engine.load_meta(repo)?
+    let eff_track = if track_id == 0 { meta.config.active_track } else { track_id }
+    let frames = reel.engine.read_all_frames(repo)?
+    let cuts_view = meta.cuts.view_of()
+
+    ensure_git_repo(target_dir)?
+
+    // Collect commit boundaries: prefer active clips; if none, group by intents; else single commit at active head.
+    let commit_targets: Vec<(u64, str)> = []
+    let skipped_dropped: u64 = 0
+    let last_active_fid: u64 = 0
+
+    for f in frames {
+        if f.track_id != eff_track {
+            continue
+        }
+        if reel.engine.is_frame_dropped(cuts_view, eff_track, f.frame_id) {
+            skipped_dropped += 1
+            continue
+        }
+        last_active_fid = f.frame_id
+        if f.kind == "clip" {
+            let msg = reel.redact.redact_str("reel(clip): ${f.label}")
+            commit_targets.push((f.to_frame, msg))
+        }
+    }
+
+    if commit_targets.len() == 0 {
+        // Group by intent boundaries if present
+        let pending_title: str = ""
+        let pending_fid: u64 = 0
+        for f in frames {
+            if f.track_id != eff_track || reel.engine.is_frame_dropped(cuts_view, eff_track, f.frame_id) {
+                continue
+            }
+            if f.kind == "intent" {
+                if pending_fid > 0 {
+                    let msg = if pending_title.len() > 0 {
+                        reel.redact.redact_str(pending_title)
+                    } else {
+                        "reel: changes through frame $pending_fid"
+                    }
+                    commit_targets.push((pending_fid, msg))
+                }
+                pending_title = f.title.clone()
+                pending_fid = 0
+            } else if f.kind == "patch" || f.kind == "keystroke" || f.kind == "iframe" {
+                pending_fid = f.frame_id
+            }
+        }
+        if pending_fid > 0 {
+            let msg = if pending_title.len() > 0 {
+                reel.redact.redact_str(pending_title)
+            } else {
+                "reel: changes through frame $pending_fid"
+            }
+            commit_targets.push((pending_fid, msg))
+        }
+    }
+
+    if commit_targets.len() == 0 && last_active_fid > 0 {
+        commit_targets.push((last_active_fid, "reel: export track $eff_track"))
+    }
+
+    let commits_created: u64 = 0
+    let total_redactions: u64 = 0
+
+    for pair in commit_targets {
+        let (fid, msg) = pair
+        let sc = reel.engine.scrub(repo, fid, false)?
+        total_redactions += write_snapshot_to_dir(target_dir, sc.files.view_of(), true)?
+        let _ = run_git(target_dir, ["add", "-A"])?
+        // Check if anything is staged before committing
+        let status = run_git(target_dir, ["status", "--porcelain"])?
+        if status.trim().len() > 0 {
+            let _ = run_git(target_dir, ["commit", "-m", msg.clone()])?
+            commits_created += 1
+        }
+    }
+
+    reel.model.GitExportResult {
+        target_dir: target_dir.clone(),
+        track_id: eff_track,
+        commits_created,
+        redaction_count: total_redactions,
+        skipped_dropped_frames: skipped_dropped,
+    }
+}
+
+/// Imports an existing Git repository's commit history into a Reel timeline.
+pub fn git_import(
+    repo: str,
+    source_dir: str,
+) -> reel.model.GitImportResult needs { std.sys.Fs, std.sys.Clock, std.sys.Process } fails { reel.model.ReelError } {
+    // Initialize Reel repo if not already initialized
+    let has_meta = std.sys.Fs.exists(reel.engine.meta_path(repo)) catch { e => fail map_io(e) }
+    if !has_meta {
+        let _ = reel.engine.init(repo, 128)?
+    }
+
+    let log_out = run_git(source_dir, ["log", "--reverse", "--format=%H|%an|%s"])?
+    let lines = log_out.lines()
+
+    let session = reel.engine.ReelSession.open(repo)?
+    let commits_imported: u64 = 0
+    let frames_recorded: u64 = 0
+    let prev_files: Map<str, str> = Map.new()
+
+    for line in lines {
+        let trimmed = line.trim()
+        if trimmed.len() == 0 {
+            continue
+        }
+        let parts = trimmed.split("|")
+        if parts.len() < 3 {
+            continue
+        }
+        let sha = parts[0].clone()
+        let author = parts[1].clone()
+        let subject = parts[2].clone()
+
+        let intent_frame = reel.model.Frame {
+            frame_id: 0,
+            track_id: 1,
+            timestamp_ns: 0,
+            actor: author.clone(),
+            kind: "intent",
+            title: subject.clone(),
+            detail: "git commit $sha",
+        }
+        let _ = session.record_meta_frame(move intent_frame) catch {
+            e => {
+                let _ = try session.close()
+                fail e
+            }
+        }
+        frames_recorded += 1
+
+        let files_out = run_git(source_dir, ["diff-tree", "--no-commit-id", "--name-only", "-r", "--root", sha.clone()]) catch {
+            e => {
+                let _ = try session.close()
+                fail e
+            }
+        }
+        let changed = files_out.lines()
+        for fpath in changed {
+            let p = fpath.trim()
+            if p.len() == 0 {
+                continue
+            }
+            let spec = "$sha:$p"
+            let content_res = try run_git(source_dir, ["show", spec])
+            let new_content = match content_res {
+                .Ok(c) => c,
+                .Err(_) => "",
+            }
+            let old_len: u64 = if prev_files.get_view(p) is .Some(v) { v.to_owned().len() } else { 0 }
+            let _rf = session.record_edit(1, author, p, 0, old_len, new_content, "patch") catch {
+                e => {
+                    let _ = try session.close()
+                    fail e
+                }
+            }
+            prev_files.insert(p, new_content)
+            frames_recorded += 1
+        }
+        commits_imported += 1
+    }
+
+    session.close()?
+    reel.model.GitImportResult {
+        source_dir: source_dir.clone(),
+        commits_imported,
+        frames_recorded,
+    }
+}

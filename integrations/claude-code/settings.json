@@ -1,0 +1,33 @@
+{
+  "mcpServers": {
+    "reel": {
+      "command": "reel",
+      "args": ["mcp"],
+      "env": {
+        "REEL_ACTOR": "claude-code"
+      }
+    }
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "reel watch --once --actor claude-code >/dev/null 2>&1 || true"
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "reel watch --once --actor claude-code >/dev/null 2>&1 || true"
+          }
+        ]
+      }
+    ]
+  }
+}

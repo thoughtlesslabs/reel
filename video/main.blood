@@ -1,0 +1,116 @@
+namespace reel_video
+
+/// CLI for the Reel launch video renderer (pure Blood v0.0.28):
+///   reel_video --audio OUT.wav           Synthesize 26s 48kHz stereo soundtrack WAV
+///   reel_video --poster OUT.png          Render hero poster frame (Scene 2 @ 9.0s)
+///   reel_video --preview DIR             Render 6 inspection keyframe PNGs across all 5 scenes
+///   reel_video --stream                  Stream 780 raw RGBA8 1280x720 frames to stdout for ffmpeg
+///   reel_video --metrics PATH ...        Override metrics.txt path (default: ./metrics.txt)
+pub fn main() fails { std.sys.IoError, svg.Error, image.Error, audio.Error } {
+    provide { std.sys.Host } {
+        run_cli()?
+    }
+}
+
+priv fn run_cli() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, svg.Error, image.Error, audio.Error } {
+    let args = std.os.args()
+    let metrics_path = "metrics.txt"
+    let mode = "help"
+    let out_arg = ""
+
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i]
+        if a == "--metrics" && i + 1 < args.len() {
+            metrics_path = args[i + 1]
+            i += 2
+            continue
+        }
+        if a == "--audio" && i + 1 < args.len() {
+            mode = "audio"
+            out_arg = args[i + 1]
+            i += 2
+            continue
+        }
+        if a == "--poster" && i + 1 < args.len() {
+            mode = "poster"
+            out_arg = args[i + 1]
+            i += 2
+            continue
+        }
+        if a == "--preview" && i + 1 < args.len() {
+            mode = "preview"
+            out_arg = args[i + 1]
+            i += 2
+            continue
+        }
+        if a == "--stream" {
+            mode = "stream"
+            i += 1
+            continue
+        }
+        i += 1
+    }
+
+    if mode == "audio" {
+        std.sys.Stdio.eprintln("synthesizing 26.0s 48kHz stereo WAV soundtrack...")
+        let wav = synthesize_soundtrack(VIDEO_DURATION_S, 48000)?
+        std.sys.Fs.write(out_arg, wav)?
+        std.sys.Stdio.eprintln("wrote audio: $out_arg")
+        return ()
+    }
+
+    let fonts = load_fonts()?
+    let metrics = load_metrics(metrics_path)
+    let g = Gfx.new(1280, 720)?
+
+    if mode == "poster" {
+        // Scene 2 hero frame at t = 9.0s (frame 270): all 3 tracks, playhead mid-scrub, code + telemetry gleaming
+        render_frame(mut g, fonts, metrics, 270)
+        g.save_png(out_arg)?
+        std.sys.Stdio.eprintln("wrote poster: $out_arg")
+        return ()
+    }
+
+    if mode == "preview" {
+        std.sys.Fs.make_dir_all(out_arg)?
+        // 6 keyframe checkpoints covering every beat across all 5 scenes:
+        //   Scene 1: frame 75  (2.50s — both headlines + shaking PR diff wall)
+        //   Scene 2: frame 270 (9.00s — REEL NLE timeline + live code + telemetry)
+        //   Scene 3a: frame 385 (12.83s — RED fail + snapped playhead + O(1) bisect callout)
+        //   Scene 3b: frame 465 (15.50s — Track 1 dropped/hatched + Track 2 lifted + git commit)
+        //   Scene 4: frame 615 (20.50s — all 5 animated benchmark bars settled)
+        //   Scene 5: frame 745 (24.83s — 6 AI harness pills + terminal prompt + REEL lockup)
+        let frames: [u64; 6] = [75, 270, 385, 465, 615, 745]
+        let names: [str; 6] = [
+            "scene1_hook.png",
+            "scene2_nle.png",
+            "scene3a_bisect.png",
+            "scene3b_cut.png",
+            "scene4_bench.png",
+            "scene5_cta.png",
+        ]
+        for k in 0..6 {
+            let f = frames[k]
+            render_frame(mut g, fonts, metrics, f)
+            let p = std.path.join(out_arg, names[k])
+            g.save_png(p)?
+            std.sys.Stdio.eprintln("preview: $p (frame $f)")
+        }
+        return ()
+    }
+
+    if mode == "stream" {
+        for f in 0..TOTAL_FRAMES {
+            render_frame(mut g, fonts, metrics, f)
+            g.write_rgba_stdout()?
+            if f % 90 == 0 {
+                std.sys.Stdio.eprintln("rendered frame $f / $TOTAL_FRAMES")
+            }
+        }
+        std.sys.Stdio.eprintln("done streaming $TOTAL_FRAMES frames")
+        return ()
+    }
+
+    std.sys.Stdio.eprintln("usage: reel_video [--metrics FILE] (--audio OUT.wav | --poster OUT.png | --preview DIR | --stream)")
+}

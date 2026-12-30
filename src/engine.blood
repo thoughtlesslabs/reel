@@ -1,0 +1,1595 @@
+namespace reel.engine
+
+priv fn map_io(e: std.sys.IoError) -> reel.model.ReelError {
+    reel.model.ReelError.Io { msg: std.text.show(e) }
+}
+
+priv fn now_ns() -> u64 needs { std.sys.Clock } {
+    let ts = std.sys.Clock.wall()
+    if ts.ns > 0 {
+        return ts.ns.to_u64()
+    }
+    std.sys.Clock.now()
+}
+
+pub fn reel_dir(repo: str) -> str {
+    std.path.join(repo, ".reel")
+}
+
+pub fn tape_path(repo: str) -> str {
+    std.path.join(reel_dir(repo), "tape.bin")
+}
+
+pub fn index_path(repo: str) -> str {
+    std.path.join(reel_dir(repo), "index.bin")
+}
+
+pub fn meta_path(repo: str) -> str {
+    std.path.join(reel_dir(repo), "meta.json")
+}
+
+/// UTF-8 char-boundary-safe byte edit. Never panics regardless of offset/delete_len.
+pub fn apply_edit_utf8(content: str, offset: u64, delete_len: u64, insert: str) -> str {
+    let len = content.len()
+    let clamped_off = if offset > len { len } else { offset }
+    let start = content.floor_char_boundary(clamped_off)
+    let rem = len - start
+    let clamped_del = if delete_len > rem { rem } else { delete_len }
+    let end = start + clamped_del
+    // Advance end to the next valid UTF-8 char boundary so we never split a multi-byte scalar
+    while end < len && !content.is_char_boundary(end) {
+        end += 1
+    }
+    let out = std.bytes.Bytes.with_capacity(start + insert.len() + (len - end))
+    if start > 0 {
+        out.push_str_range(content, 0, start)
+    }
+    if insert.len() > 0 {
+        out.push_str(insert)
+    }
+    if end < len {
+        out.push_str_range(content, end, len - end)
+    }
+    out.to_str() catch { std.Malformed { .. } => content.clone() }
+}
+
+/// Evaluates the non-destructive cut list chronologically for `(track_id, frame_id)`.
+pub fn is_frame_dropped(cuts: [reel.model.CutOp], track_id: u64, frame_id: u64) -> bool {
+    let dropped = false
+    for cut in cuts {
+        if cut.track_id == 0 || cut.track_id == track_id {
+            if cut.kind == "drop" && frame_id >= cut.from_frame && frame_id <= cut.to_frame {
+                dropped = true
+            } else if cut.kind == "recover" && frame_id >= cut.from_frame && frame_id <= cut.to_frame {
+                dropped = false
+            } else if cut.kind == "rewind" && frame_id > cut.to_frame {
+                dropped = true
+            }
+        }
+    }
+    dropped
+}
+
+/// Returns true if any active drop or rewind could affect frames `<= max_frame` on `track_id`.
+priv fn cuts_affect_prefix(cuts: [reel.model.CutOp], track_id: u64, max_frame: u64) -> bool {
+    for cut in cuts {
+        if cut.track_id == 0 || cut.track_id == track_id {
+            if cut.kind == "drop" && cut.from_frame <= max_frame {
+                return true
+            }
+            if cut.kind == "rewind" && cut.to_frame < max_frame {
+                return true
+            }
+        }
+    }
+    false
+}
+
+pub fn load_meta(repo: str) -> reel.model.RepoMeta needs { std.sys.Fs } fails { reel.model.ReelError } {
+    let mp = meta_path(repo)
+    let text = std.sys.Fs.read_text(mp) catch {
+        std.sys.IoError { .. } => fail reel.model.ReelError.NotFound { what: "reel repo not initialized at $repo" },
+        std.Malformed { .. } => fail reel.model.ReelError.BadJson { msg: "invalid utf-8 in meta.json" },
+    }
+    std.json.decode<reel.model.RepoMeta>(text) catch {
+        std.json.Bad { .. } => fail reel.model.ReelError.BadJson { msg: "malformed meta.json" }
+    }
+}
+
+pub fn save_meta(repo: str, meta: reel.model.RepoMeta) needs { std.sys.Fs } fails { reel.model.ReelError } {
+    let text = std.json.encode(meta)
+    let bytes = std.bytes.of_str(text)
+    std.sys.Fs.write(meta_path(repo), bytes) catch { e => fail map_io(e) }
+}
+
+priv fn find_track_idx(tracks: [reel.model.Track], track_id: u64) -> Option<u64> {
+    let i: u64 = 0
+    while i < tracks.len() {
+        if tracks[i].track_id == track_id {
+            return .Some(i)
+        }
+        i += 1
+    }
+    .None
+}
+
+priv fn find_cursor_idx(cursors: [reel.model.TrackCursor], track_id: u64) -> Option<u64> {
+    let i: u64 = 0
+    while i < cursors.len() {
+        if cursors[i].track_id == track_id {
+            return .Some(i)
+        }
+        i += 1
+    }
+    .None
+}
+
+priv fn sorted_snapshot_from_map(state: Map<str, str>) -> Vec<reel.model.SnapshotFile> {
+    let keys_v = state.keys_view()
+    let keys: Vec<str> = Vec.with_capacity(keys_v.len())
+    for k in keys_v {
+        keys.push(k.clone())
+    }
+    keys.sort()
+    let out: Vec<reel.model.SnapshotFile> = Vec.with_capacity(keys.len())
+    for k in keys {
+        if state.get_view(k) is .Some(v) {
+            out.push(reel.model.SnapshotFile { path: k.clone(), content: v.to_owned() })
+        }
+    }
+    out
+}
+
+priv fn state_map_from_snapshot(files: [reel.model.SnapshotFile]) -> Map<str, str> {
+    let m: Map<str, str> = Map.new()
+    for f in files {
+        m.insert(f.path.clone(), f.content.clone())
+    }
+    m
+}
+
+/// Initializes a new `.reel/` repository with `REEL0001` tape header, empty seek index, and main track.
+pub fn init(repo: str, keyframe_interval: u64) -> reel.model.RepoConfig needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
+    let k = if keyframe_interval == 0 { 128 } else { keyframe_interval }
+    let rdir = reel_dir(repo)
+    std.sys.Fs.make_dir_all(rdir) catch { e => fail map_io(e) }
+
+    // Write 8-byte REEL0001 magic header to tape.bin
+    let header_bytes = std.bytes.of_str(reel.codec.TAPE_MAGIC)
+    std.sys.Fs.write(tape_path(repo), header_bytes) catch { e => fail map_io(e) }
+
+    // Write empty 0-byte index.bin
+    let empty_idx: Vec<u8> = []
+    std.sys.Fs.write(index_path(repo), empty_idx) catch { e => fail map_io(e) }
+
+    let cfg = reel.model.RepoConfig {
+        version: reel.codec.TAPE_MAGIC,
+        keyframe_interval: k,
+        active_track: 1,
+    }
+    let main_track = reel.model.Track {
+        track_id: 1,
+        name: "main",
+        actor: "human",
+        parent_frame_id: 0,
+        parent_track_id: 0,
+        color: "#3b82f6",
+        created_at_ns: now_ns(),
+    }
+    let main_cursor = reel.model.TrackCursor {
+        track_id: 1,
+        edit_count: 0,
+        last_iframe_id: 0,
+        last_frame_id: 0,
+    }
+    let meta = reel.model.RepoMeta {
+        config: cfg.clone(),
+        next_frame_id: 1,
+        next_track_id: 2,
+        tracks: [main_track],
+        cuts: [],
+        cursors: [main_cursor],
+    }
+    save_meta(repo, meta)?
+    cfg
+}
+
+pub fn track_list(repo: str) -> Vec<reel.model.Track> needs { std.sys.Fs } fails { reel.model.ReelError } {
+    let meta = load_meta(repo)?
+    meta.tracks
+}
+
+pub fn track_fork(
+    repo: str,
+    name: str,
+    actor: str,
+    from_frame: u64,
+    color: str,
+) -> reel.model.Track needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
+    let meta = load_meta(repo)?
+    let parent_track_id: u64 = meta.config.active_track
+    let resolved_from: u64 = from_frame
+    if resolved_from > 0 {
+        let f = read_frame(repo, resolved_from)?
+        parent_track_id = f.track_id
+    } else {
+        // Default to latest frame on active track
+        if find_cursor_idx(meta.cursors.view_of(), parent_track_id) is .Some(ci) {
+            resolved_from = meta.cursors[ci].last_frame_id
+        }
+    }
+
+    let tid = meta.next_track_id
+    meta.next_track_id += 1
+    let chosen_color = if color.len() > 0 { color.clone() } else { "#10b981" }
+    let tr = reel.model.Track {
+        track_id: tid,
+        name: name.clone(),
+        actor: actor.clone(),
+        parent_frame_id: resolved_from,
+        parent_track_id,
+        color: chosen_color,
+        created_at_ns: now_ns(),
+    }
+    meta.tracks.push(tr.clone())
+    meta.cursors.push(reel.model.TrackCursor {
+        track_id: tid,
+        edit_count: 0,
+        last_iframe_id: 0,
+        last_frame_id: 0,
+    })
+    save_meta(repo, meta)?
+    tr
+}
+
+/// Low-level O(1) index entry read from an open `index_fd`.
+priv fn read_index_entry_fd(index_fd: std.os.Fd, frame_id: u64, mut buf: std.bytes.Bytes) -> reel.codec.IndexEntry needs { std.sys.Fs } fails { reel.model.ReelError } {
+    if frame_id == 0 {
+        fail reel.model.ReelError.NotFound { what: "frame 0 does not exist" }
+    }
+    let idx_off = (frame_id - 1) * reel.codec.INDEX_ENTRY_LEN
+    buf.clear()
+    let got = std.sys.Fs.read_at(index_fd, idx_off, reel.codec.INDEX_ENTRY_LEN, mut buf) catch { e => fail map_io(e) }
+    if got < reel.codec.INDEX_ENTRY_LEN {
+        fail reel.model.ReelError.NotFound { what: "frame $frame_id not in seek index" }
+    }
+    reel.codec.decode_index_entry(buf.view_of(), 0)?
+}
+
+/// Low-level O(1) frame read via open `tape_fd` + `index_fd`.
+priv fn read_frame_fds(
+    tape_fd: std.os.Fd,
+    index_fd: std.os.Fd,
+    frame_id: u64,
+    mut read_buf: std.bytes.Bytes,
+    mut zscratch: std.compress.zstd.DecompressScratch,
+    mut decomp_buf: Vec<u8>,
+) -> reel.model.Frame needs { std.sys.Fs } fails { reel.model.ReelError } {
+    let entry = read_index_entry_fd(index_fd, frame_id, mut read_buf)?
+    read_buf.clear()
+    let got = std.sys.Fs.read_at(tape_fd, entry.offset, entry.byte_len, mut read_buf) catch { e => fail map_io(e) }
+    if got < entry.byte_len {
+        fail reel.model.ReelError.CorruptTape { frame_id, reason: "truncated tape record on read" }
+    }
+    let (frame, _) = reel.codec.decode_record_at_with_scratch(read_buf.view_of(), 0, mut zscratch, mut decomp_buf)?
+    frame
+}
+
+pub fn read_frame(repo: str, frame_id: u64) -> reel.model.Frame needs { std.sys.Fs } fails { reel.model.ReelError } {
+    let tape_fd = std.sys.Fs.open(tape_path(repo), .Read) catch { e => fail map_io(e) }
+    defer std.sys.Fs.close_quiet(move tape_fd)
+    let index_fd = std.sys.Fs.open(index_path(repo), .Read) catch { e => fail map_io(e) }
+    defer std.sys.Fs.close_quiet(move index_fd)
+    let read_buf = std.bytes.Bytes.with_capacity(256)
+    let zscratch = std.compress.zstd.DecompressScratch.new()
+    let decomp_buf: Vec<u8> = []
+    read_frame_fds(tape_fd, index_fd, frame_id, mut read_buf, mut zscratch, mut decomp_buf)?
+}
+
+pub fn read_all_frames(repo: str) -> Vec<reel.model.Frame> needs { std.sys.Fs } fails { reel.model.ReelError } {
+    let raw = std.sys.Fs.read(tape_path(repo)) catch { e => fail map_io(e) }
+    let bytes = raw.view_of()
+    reel.codec.verify_tape_header(bytes)?
+    let frames: Vec<reel.model.Frame> = []
+    let zscratch = std.compress.zstd.DecompressScratch.new()
+    let decomp_buf: Vec<u8> = []
+    let pos = reel.codec.TAPE_HEADER_LEN
+    while pos < bytes.len() {
+        let (frame, rec_len) = reel.codec.decode_record_at_with_scratch(bytes, pos, mut zscratch, mut decomp_buf)?
+        frames.push(frame)
+        pos += rec_len
+    }
+    frames
+}
+
+priv fn append_frame_to_fds(
+    tape_fd: std.os.Fd,
+    index_fd: std.os.Fd,
+    mut tape_offset: u64,
+    frame: reel.model.Frame,
+    mut zscratch: std.compress.zstd.CompressScratch,
+    mut payload: std.bytes.Bytes,
+    mut snap_raw: std.bytes.Bytes,
+    mut zstd_buf: Vec<u8>,
+    mut rec_buf: std.bytes.Bytes,
+    mut idx_buf: std.bytes.Bytes,
+) -> u64 needs { std.sys.Fs } fails { reel.model.ReelError } {
+    rec_buf.clear()
+    reel.codec.encode_record_into(frame, mut zscratch, mut payload, mut snap_raw, mut zstd_buf, mut rec_buf)
+    let rec_len = rec_buf.len()
+    std.sys.Fs.write_all(tape_fd, rec_buf.view_of()) catch { e => fail map_io(e) }
+
+    idx_buf.clear()
+    reel.codec.encode_index_entry_into(tape_offset, rec_len, mut idx_buf)
+    std.sys.Fs.write_all(index_fd, idx_buf.view_of()) catch { e => fail map_io(e) }
+
+    tape_offset += rec_len
+    rec_len
+}
+
+priv fn ensure_track_exists(meta: reel.model.RepoMeta, track_id: u64) -> u64 fails { reel.model.ReelError } {
+    let .Some(ci) = find_cursor_idx(meta.cursors.view_of(), track_id) else {
+        fail reel.model.ReelError.NotFound { what: "track $track_id" }
+    }
+    ci
+}
+
+/// High-throughput streaming session keeping FDs, working state, and zstd scratch warm.
+pub linear struct ReelSession {
+    pub repo: str
+    pub meta: reel.model.RepoMeta
+    priv tape_fd: std.os.Fd
+    priv index_fd: std.os.Fd
+    pub tape_offset: u64
+    priv states: Map<u64, Map<str, str>>
+    priv zscratch: std.compress.zstd.CompressScratch
+    priv payload_buf: std.bytes.Bytes
+    priv snap_raw_buf: std.bytes.Bytes
+    priv zstd_buf: Vec<u8>
+    priv rec_buf: std.bytes.Bytes
+    priv idx_buf: std.bytes.Bytes
+    pub raw_logical_bytes: u64
+    pub iframes_emitted: u64
+}
+
+pub fn ReelSession.open(repo: str) -> ReelSession needs { std.sys.Fs } fails { reel.model.ReelError } {
+    let meta = load_meta(repo)?
+    let tape_fd = std.sys.Fs.open(tape_path(repo), .Append) catch { e => fail map_io(e) }
+    let index_fd = std.sys.Fs.open(index_path(repo), .Append) catch {
+        e => {
+            std.sys.Fs.close_quiet(move tape_fd)
+            fail map_io(e)
+        }
+    }
+    let tape_offset = std.sys.Fs.size(tape_fd) catch {
+        e => {
+            std.sys.Fs.close_quiet(move tape_fd)
+            std.sys.Fs.close_quiet(move index_fd)
+            fail map_io(e)
+        }
+    }
+    let states: Map<u64, Map<str, str>> = Map.new()
+    ReelSession {
+        repo: repo.clone(),
+        meta,
+        tape_fd,
+        index_fd,
+        tape_offset,
+        states,
+        zscratch: std.compress.zstd.CompressScratch.new(),
+        payload_buf: std.bytes.Bytes.with_capacity(512),
+        snap_raw_buf: std.bytes.Bytes.with_capacity(4096),
+        zstd_buf: Vec.with_capacity(2048),
+        rec_buf: std.bytes.Bytes.with_capacity(2048),
+        idx_buf: std.bytes.Bytes.with_capacity(16),
+        raw_logical_bytes: 0,
+        iframes_emitted: 0,
+    }
+}
+
+priv fn ensure_session_track_state(mut s: ReelSession, track_id: u64) needs { std.sys.Fs } fails { reel.model.ReelError } {
+    if s.states.contains(track_id) {
+        return
+    }
+    let ci = ensure_track_exists(s.meta, track_id)?
+    let last_fid = s.meta.cursors[ci].last_frame_id
+    let st: Map<str, str> = Map.new()
+    if last_fid > 0 {
+        let sc = scrub(s.repo, last_fid, true)?
+        st = state_map_from_snapshot(sc.files.view_of())
+    } else if find_track_idx(s.meta.tracks.view_of(), track_id) is .Some(ti) {
+        let p_fid = s.meta.tracks[ti].parent_frame_id
+        if p_fid > 0 {
+            let sc = scrub(s.repo, p_fid, true)?
+            st = state_map_from_snapshot(sc.files.view_of())
+        }
+    }
+    s.states.insert(track_id, st)
+}
+
+pub fn ReelSession.record_edit(
+    mut s: ReelSession,
+    track_id: u64,
+    actor: str,
+    file: str,
+    offset: u64,
+    delete_len: u64,
+    insert: str,
+    kind: str,
+) -> reel.model.Frame needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
+    let ci = ensure_track_exists(s.meta, track_id)?
+    ensure_session_track_state(mut s, track_id)?
+
+    // Update in-memory file content safely
+    let cur_map = s.states.remove(track_id) ?? Map.new()
+    let prev = if cur_map.get_view(file) is .Some(v) { v.to_owned() } else { "" }
+    let next = apply_edit_utf8(prev, offset, delete_len, insert)
+    let next_len = next.len()
+    cur_map.insert(file.clone(), next)
+
+    let fid = s.meta.next_frame_id
+    s.meta.next_frame_id += 1
+    let ts = now_ns()
+    let eff_kind = if kind == "keystroke" { "keystroke" } else { "patch" }
+    let iframe_ptr = s.meta.cursors[ci].last_iframe_id
+
+    let frame = reel.model.Frame {
+        frame_id: fid,
+        track_id,
+        timestamp_ns: ts,
+        actor: actor.clone(),
+        kind: eff_kind,
+        iframe_id: iframe_ptr,
+        file: file.clone(),
+        offset,
+        delete_len,
+        insert: insert.clone(),
+    }
+
+    let _w = append_frame_to_fds(
+        s.tape_fd,
+        s.index_fd,
+        mut s.tape_offset,
+        frame.clone(),
+        mut s.zscratch,
+        mut s.payload_buf,
+        mut s.snap_raw_buf,
+        mut s.zstd_buf,
+        mut s.rec_buf,
+        mut s.idx_buf,
+    )?
+
+    // Logical byte accounting (full working file snapshot equivalent per commit/edit)
+    s.raw_logical_bytes += next_len + file.len() + 64
+
+    s.meta.cursors[ci].edit_count += 1
+    s.meta.cursors[ci].last_frame_id = fid
+
+    // Auto-emit zstd-compressed I-frame every keyframe_interval edits
+    let k = s.meta.config.keyframe_interval
+    if k > 0 && (s.meta.cursors[ci].edit_count % k) == 0 {
+        let ifid = s.meta.next_frame_id
+        s.meta.next_frame_id += 1
+        let snap_files = sorted_snapshot_from_map(cur_map)
+        let iframe = reel.model.Frame {
+            frame_id: ifid,
+            track_id,
+            timestamp_ns: ts,
+            actor: actor.clone(),
+            kind: "iframe",
+            iframe_id: ifid,
+            snapshot_files: snap_files,
+        }
+        let _iw = append_frame_to_fds(
+            s.tape_fd,
+            s.index_fd,
+            mut s.tape_offset,
+            iframe,
+            mut s.zscratch,
+            mut s.payload_buf,
+            mut s.snap_raw_buf,
+            mut s.zstd_buf,
+            mut s.rec_buf,
+            mut s.idx_buf,
+        )?
+        s.meta.cursors[ci].last_iframe_id = ifid
+        s.meta.cursors[ci].last_frame_id = ifid
+        s.iframes_emitted += 1
+    }
+
+    s.states.insert(track_id, cur_map)
+    frame
+}
+
+pub fn ReelSession.record_meta_frame(
+    mut s: ReelSession,
+    move frame: reel.model.Frame,
+) -> reel.model.Frame needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
+    let ci = ensure_track_exists(s.meta, frame.track_id)?
+    let fid = s.meta.next_frame_id
+    s.meta.next_frame_id += 1
+    frame.frame_id = fid
+    frame.timestamp_ns = now_ns()
+    frame.iframe_id = s.meta.cursors[ci].last_iframe_id
+    let _w = append_frame_to_fds(
+        s.tape_fd,
+        s.index_fd,
+        mut s.tape_offset,
+        frame.clone(),
+        mut s.zscratch,
+        mut s.payload_buf,
+        mut s.snap_raw_buf,
+        mut s.zstd_buf,
+        mut s.rec_buf,
+        mut s.idx_buf,
+    )?
+    s.meta.cursors[ci].last_frame_id = fid
+    frame
+}
+
+pub fn ReelSession.close(move s: ReelSession) needs { std.sys.Fs } fails { reel.model.ReelError } {
+    let ReelSession { repo, meta, tape_fd, index_fd, .. } = s
+    std.sys.Fs.close_quiet(move tape_fd)
+    std.sys.Fs.close_quiet(move index_fd)
+    save_meta(repo, meta)?
+}
+
+pub fn record(
+    repo: str,
+    track_id: u64,
+    actor: str,
+    file: str,
+    offset: u64,
+    delete_len: u64,
+    insert: str,
+    kind: str,
+) -> reel.model.Frame needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
+    let s = ReelSession.open(repo)?
+    let res = try s.record_edit(track_id, actor, file, offset, delete_len, insert, kind)
+    match res {
+        .Ok(frame) => {
+            s.close()?
+            frame
+        },
+        .Err(e) => {
+            let _ = try s.close()
+            fail e
+        },
+    }
+}
+
+pub fn record_intent(
+    repo: str,
+    track_id: u64,
+    actor: str,
+    title: str,
+    detail: str,
+) -> reel.model.Frame needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
+    let s = ReelSession.open(repo)?
+    let f = reel.model.Frame {
+        frame_id: 0,
+        track_id,
+        timestamp_ns: 0,
+        actor: actor.clone(),
+        kind: "intent",
+        title: title.clone(),
+        detail: detail.clone(),
+    }
+    let res = try s.record_meta_frame(move f)
+    match res {
+        .Ok(frame) => {
+            s.close()?
+            frame
+        },
+        .Err(e) => {
+            let _ = try s.close()
+            fail e
+        },
+    }
+}
+
+pub fn record_verify(
+    repo: str,
+    track_id: u64,
+    actor: str,
+    status: str,
+    command: str,
+    summary: str,
+    duration_ms: u64,
+) -> reel.model.Frame needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
+    let s = ReelSession.open(repo)?
+    let f = reel.model.Frame {
+        frame_id: 0,
+        track_id,
+        timestamp_ns: 0,
+        actor: actor.clone(),
+        kind: "verify",
+        status: status.clone(),
+        command: command.clone(),
+        summary: summary.clone(),
+        duration_ms,
+    }
+    let res = try s.record_meta_frame(move f)
+    match res {
+        .Ok(frame) => {
+            s.close()?
+            frame
+        },
+        .Err(e) => {
+            let _ = try s.close()
+            fail e
+        },
+    }
+}
+
+pub fn record_clip(
+    repo: str,
+    track_id: u64,
+    label: str,
+    from_frame: u64,
+    to_frame: u64,
+) -> reel.model.Frame needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
+    let s = ReelSession.open(repo)?
+    let f = reel.model.Frame {
+        frame_id: 0,
+        track_id,
+        timestamp_ns: 0,
+        actor: "human",
+        kind: "clip",
+        label: label.clone(),
+        from_frame,
+        to_frame,
+    }
+    let res = try s.record_meta_frame(move f)
+    match res {
+        .Ok(frame) => {
+            s.close()?
+            frame
+        },
+        .Err(e) => {
+            let _ = try s.close()
+            fail e
+        },
+    }
+}
+
+/// Applies a single frame onto `state` if it is an edit frame (`patch` or `keystroke`).
+priv fn apply_frame_to_state(frame: reel.model.Frame, mut state: Map<str, str>) {
+    if frame.kind == "patch" || frame.kind == "keystroke" {
+        let prev = if state.get_view(frame.file) is .Some(v) { v.to_owned() } else { "" }
+        let next = apply_edit_utf8(prev, frame.offset, frame.delete_len, frame.insert)
+        state.insert(frame.file.clone(), next)
+    } else if frame.kind == "iframe" {
+        state = state_map_from_snapshot(frame.snapshot_files.view_of())
+    }
+}
+
+@derive(Copy, std.Eq)
+priv struct LineageSeg {
+    track_id: u64
+    up_to_frame: u64
+}
+
+priv fn build_lineage(tracks: [reel.model.Track], track_id: u64, up_to_frame: u64) -> Vec<LineageSeg> {
+    let rev: Vec<LineageSeg> = []
+    let cur_tid = track_id
+    let cur_up_to = up_to_frame
+    let guard: u64 = 0
+    while cur_tid > 0 && guard < 128 {
+        rev.push(LineageSeg { track_id: cur_tid, up_to_frame: cur_up_to })
+        if find_track_idx(tracks, cur_tid) is .Some(ti) {
+            let ptid = tracks[ti].parent_track_id
+            let pfid = tracks[ti].parent_frame_id
+            if ptid == 0 || pfid == 0 {
+                break
+            }
+            cur_tid = ptid
+            cur_up_to = pfid
+        } else {
+            break
+        }
+        guard += 1
+    }
+    let out: Vec<LineageSeg> = Vec.with_capacity(rev.len())
+    let i = rev.len()
+    while i > 0 {
+        i -= 1
+        out.push(rev[i])
+    }
+    out
+}
+
+priv fn lineage_has_cuts(cuts: [reel.model.CutOp], lineage: [LineageSeg]) -> bool {
+    for seg in lineage {
+        if cuts_affect_prefix(cuts, seg.track_id, seg.up_to_frame) {
+            return true
+        }
+    }
+    false
+}
+
+/// Reusable O(1) seek scrubber holding open read-only FDs and zstd decompress scratch.
+pub linear struct FastScrubber {
+    pub meta: reel.model.RepoMeta
+    priv tape_fd: std.os.Fd
+    priv index_fd: std.os.Fd
+    priv read_buf: std.bytes.Bytes
+    priv zscratch: std.compress.zstd.DecompressScratch
+    priv decomp_buf: Vec<u8>
+}
+
+pub fn FastScrubber.open(repo: str) -> FastScrubber needs { std.sys.Fs } fails { reel.model.ReelError } {
+    let meta = load_meta(repo)?
+    let tape_fd = std.sys.Fs.open(tape_path(repo), .Read) catch { e => fail map_io(e) }
+    let index_fd = std.sys.Fs.open(index_path(repo), .Read) catch {
+        e => {
+            std.sys.Fs.close_quiet(move tape_fd)
+            fail map_io(e)
+        }
+    }
+    FastScrubber {
+        meta,
+        tape_fd,
+        index_fd,
+        read_buf: std.bytes.Bytes.with_capacity(8192),
+        zscratch: std.compress.zstd.DecompressScratch.new(),
+        decomp_buf: Vec.with_capacity(8192),
+    }
+}
+
+pub fn FastScrubber.close(move s: FastScrubber) needs { std.sys.Fs } {
+    let FastScrubber { tape_fd, index_fd, .. } = s
+    std.sys.Fs.close_quiet(move tape_fd)
+    std.sys.Fs.close_quiet(move index_fd)
+}
+
+/// Reads and replays a contiguous byte span `[start_frame..=end_frame]` in ONE `read_at` syscall.
+priv fn replay_range_fast(
+    mut s: FastScrubber,
+    start_frame: u64,
+    end_frame: u64,
+    filter_track: u64,
+    include_dropped: bool,
+    mut state: Map<str, str>,
+) -> u64 needs { std.sys.Fs } fails { reel.model.ReelError } {
+    if start_frame > end_frame {
+        return 0
+    }
+    let e_start = read_index_entry_fd(s.index_fd, start_frame, mut s.read_buf)?
+    let e_end = read_index_entry_fd(s.index_fd, end_frame, mut s.read_buf)?
+    let total_span = (e_end.offset + e_end.byte_len) - e_start.offset
+
+    s.read_buf.clear()
+    let got = std.sys.Fs.read_at(s.tape_fd, e_start.offset, total_span, mut s.read_buf) catch { e => fail map_io(e) }
+    if got < total_span {
+        fail reel.model.ReelError.CorruptTape { frame_id: start_frame, reason: "truncated tape span" }
+    }
+
+    let cuts_view = s.meta.cuts.view_of()
+    let pos: u64 = 0
+    let replayed: u64 = 0
+    let raw_bytes = s.read_buf.view_of()
+    while pos < total_span {
+        let (frame, rec_len) = reel.codec.decode_record_at_with_scratch(raw_bytes, pos, mut s.zscratch, mut s.decomp_buf)?
+        if frame.track_id == filter_track {
+            let skip = !include_dropped && is_frame_dropped(cuts_view, filter_track, frame.frame_id)
+            if !skip {
+                if frame.kind == "iframe" {
+                    // Only load I-frame snapshot when starting from it (not overwriting after drops!)
+                    if frame.frame_id == start_frame {
+                        state = state_map_from_snapshot(frame.snapshot_files.view_of())
+                    }
+                } else {
+                    apply_frame_to_state(frame, mut state)
+                }
+                replayed += 1
+            }
+        }
+        pos += rec_len
+    }
+    replayed
+}
+
+pub fn FastScrubber.scrub(
+    mut s: FastScrubber,
+    frame_id: u64,
+    include_dropped: bool,
+) -> reel.model.ScrubResult needs { std.sys.Fs } fails { reel.model.ReelError } {
+    if frame_id == 0 {
+        return reel.model.ScrubResult {
+            frame_id: 0,
+            track_id: s.meta.config.active_track,
+            include_dropped,
+            replayed_frames: 0,
+            used_iframe_id: 0,
+            files: [],
+        }
+    }
+
+    let target = read_frame_fds(s.tape_fd, s.index_fd, frame_id, mut s.read_buf, mut s.zscratch, mut s.decomp_buf)?
+    let target_track = target.track_id
+    let lineage = build_lineage(s.meta.tracks.view_of(), target_track, frame_id)
+    let has_cuts = !include_dropped && lineage_has_cuts(s.meta.cuts.view_of(), lineage.view_of())
+
+    // O(1) FAST PATH: no drops affect the prefix, and target has an I-frame on its track!
+    if !has_cuts {
+        if target.kind == "iframe" {
+            return reel.model.ScrubResult {
+                frame_id,
+                track_id: target_track,
+                include_dropped,
+                replayed_frames: 1,
+                used_iframe_id: target.frame_id,
+                files: target.snapshot_files,
+            }
+        }
+        if target.iframe_id > 0 && target.iframe_id <= frame_id {
+            let state: Map<str, str> = Map.new()
+            let replayed = replay_range_fast(mut s, target.iframe_id, frame_id, target_track, include_dropped, mut state)?
+            return reel.model.ScrubResult {
+                frame_id,
+                track_id: target_track,
+                include_dropped,
+                replayed_frames: replayed,
+                used_iframe_id: target.iframe_id,
+                files: sorted_snapshot_from_map(state),
+            }
+        }
+    }
+
+    // GENERAL LINEAGE-AWARE PATH (handles multi-track inheritance before first child I-frame AND non-destructive drops!)
+    let state: Map<str, str> = Map.new()
+    let total_replayed: u64 = 0
+    let used_iframe: u64 = 0
+
+    let seg_i: u64 = 0
+    while seg_i < lineage.len() {
+        let seg = lineage[seg_i]
+        let seg_cuts = !include_dropped && cuts_affect_prefix(s.meta.cuts.view_of(), seg.track_id, seg.up_to_frame)
+        let start_fid: u64 = 1
+        // If this is the root segment (or an I-frame exists without cuts in prefix), jump to its I-frame
+        if !seg_cuts && seg.up_to_frame > 0 {
+            let seg_end_frame = read_frame_fds(s.tape_fd, s.index_fd, seg.up_to_frame, mut s.read_buf, mut s.zscratch, mut s.decomp_buf)?
+            if seg_end_frame.kind == "iframe" {
+                start_fid = seg_end_frame.frame_id
+                used_iframe = seg_end_frame.frame_id
+            } else if seg_end_frame.iframe_id > 0 && seg_end_frame.iframe_id <= seg.up_to_frame {
+                start_fid = seg_end_frame.iframe_id
+                used_iframe = seg_end_frame.iframe_id
+            }
+        }
+        let n_rep = replay_range_fast(mut s, start_fid, seg.up_to_frame, seg.track_id, include_dropped, mut state)?
+        total_replayed += n_rep
+        seg_i += 1
+    }
+
+    reel.model.ScrubResult {
+        frame_id,
+        track_id: target_track,
+        include_dropped,
+        replayed_frames: total_replayed,
+        used_iframe_id: used_iframe,
+        files: sorted_snapshot_from_map(state),
+    }
+}
+
+pub fn scrub(repo: str, frame_id: u64, include_dropped: bool) -> reel.model.ScrubResult needs { std.sys.Fs } fails { reel.model.ReelError } {
+    let sc = FastScrubber.open(repo)?
+    let res = try sc.scrub(frame_id, include_dropped)
+    sc.close()
+    res?
+}
+
+priv fn frame_summary(f: reel.model.Frame) -> str {
+    match f.kind {
+        "iframe" => "I-frame checkpoint (${f.snapshot_files.len()} files)",
+        "patch" => "patch ${f.file} @${f.offset} -${f.delete_len} +${f.insert.len()}B",
+        "keystroke" => "keystroke ${f.file} @${f.offset} -${f.delete_len} +${f.insert.len()}B",
+        "intent" => "intent: ${f.title}",
+        "verify" => "verify [${f.status}] ${f.command} (${f.duration_ms}ms): ${f.summary}",
+        "clip" => "clip '${f.label}' [${f.from_frame}..${f.to_frame}]",
+        _ => f.kind.clone(),
+    }
+}
+
+/// Returns timeline entries filtered by `track_id` (0 = all tracks) and `zoom` (`keystroke` | `causal` | `clip`).
+pub fn timeline(
+    repo: str,
+    track_id: u64,
+    zoom: str,
+    include_dropped: bool,
+) -> Vec<reel.model.TimelineEntry> needs { std.sys.Fs } fails { reel.model.ReelError } {
+    let meta = load_meta(repo)?
+    let frames = read_all_frames(repo)?
+    let cuts_view = meta.cuts.view_of()
+    let entries: Vec<reel.model.TimelineEntry> = []
+
+    for f in frames {
+        if track_id != 0 && f.track_id != track_id {
+            continue
+        }
+        let dropped = is_frame_dropped(cuts_view, f.track_id, f.frame_id)
+        if dropped && !include_dropped {
+            continue
+        }
+        let keep = match zoom {
+            "keystroke" => true,
+            "causal" => f.kind == "intent" || f.kind == "verify" || f.kind == "clip" || f.kind == "iframe" || f.kind == "patch",
+            "clip" => f.kind == "clip" || f.kind == "intent" || f.kind == "verify",
+            _ => true,
+        }
+        if keep {
+            entries.push(reel.model.TimelineEntry {
+                frame_id: f.frame_id,
+                track_id: f.track_id,
+                timestamp_ns: f.timestamp_ns,
+                actor: f.actor.clone(),
+                kind: f.kind.clone(),
+                dropped,
+                summary: frame_summary(f),
+            })
+        }
+    }
+    entries
+}
+
+/// Computes a clean line-level diff between two file states.
+priv fn diff_text_lines(a: str, b: str) -> (u64, u64, Vec<reel.model.DiffLine>) {
+    let alines = if a.len() == 0 { [] } else { a.lines() }
+    let blines = if b.len() == 0 { [] } else { b.lines() }
+    let an = alines.len()
+    let bn = blines.len()
+
+    // Find common prefix
+    let pref: u64 = 0
+    while pref < an && pref < bn && alines[pref] == blines[pref] {
+        pref += 1
+    }
+
+    // Find common suffix
+    let a_end = an
+    let b_end = bn
+    while a_end > pref && b_end > pref && alines[a_end - 1] == blines[b_end - 1] {
+        a_end -= 1
+        b_end -= 1
+    }
+
+    let lines: Vec<reel.model.DiffLine> = []
+    let added: u64 = 0
+    let removed: u64 = 0
+
+    // Context before hunk (up to 2 lines)
+    let ctx_start = if pref > 2 { pref - 2 } else { 0 }
+    let ci = ctx_start
+    while ci < pref {
+        lines.push(reel.model.DiffLine { op: " ", line_no: ci + 1, text: alines[ci].clone() })
+        ci += 1
+    }
+
+    // Removed lines
+    let ri = pref
+    while ri < a_end {
+        lines.push(reel.model.DiffLine { op: "-", line_no: ri + 1, text: alines[ri].clone() })
+        removed += 1
+        ri += 1
+    }
+
+    // Added lines
+    let ai = pref
+    while ai < b_end {
+        lines.push(reel.model.DiffLine { op: "+", line_no: ai + 1, text: blines[ai].clone() })
+        added += 1
+        ai += 1
+    }
+
+    // Context after hunk (up to 2 lines)
+    let suf_end = std.num.min(a_end + 2, an)
+    let si = a_end
+    while si < suf_end {
+        lines.push(reel.model.DiffLine { op: " ", line_no: si + 1, text: alines[si].clone() })
+        si += 1
+    }
+
+    (added, removed, lines)
+}
+
+pub fn diff_states(
+    from_frame: u64,
+    to_frame: u64,
+    a_files: [reel.model.SnapshotFile],
+    b_files: [reel.model.SnapshotFile],
+) -> reel.model.DiffResult {
+    let amap = state_map_from_snapshot(a_files)
+    let bmap = state_map_from_snapshot(b_files)
+
+    let all_paths_set: Set<str> = Set.new()
+    for f in a_files {
+        let _ = all_paths_set.insert(f.path.clone())
+    }
+    for f in b_files {
+        let _ = all_paths_set.insert(f.path.clone())
+    }
+    let paths: Vec<str> = []
+    for p in all_paths_set.items_view() {
+        paths.push(p.clone())
+    }
+    paths.sort()
+
+    let diffs: Vec<reel.model.FileDiff> = []
+    for path in paths {
+        let a_opt = amap.get_view(path)
+        let b_opt = bmap.get_view(path)
+        let a_txt = if a_opt is .Some(v) { v.to_owned() } else { "" }
+        let b_txt = if b_opt is .Some(v) { v.to_owned() } else { "" }
+        if a_txt == b_txt && a_opt.is_some() == b_opt.is_some() {
+            continue
+        }
+        let status = if a_opt.is_none() {
+            "added"
+        } else if b_opt.is_none() {
+            "deleted"
+        } else {
+            "modified"
+        }
+        let (added, removed, lines) = diff_text_lines(a_txt, b_txt)
+        diffs.push(reel.model.FileDiff {
+            path: path.clone(),
+            status,
+            added,
+            removed,
+            lines,
+        })
+    }
+
+    reel.model.DiffResult {
+        from_frame,
+        to_frame,
+        files: diffs,
+    }
+}
+
+pub fn diff(repo: str, from_frame: u64, to_frame: u64) -> reel.model.DiffResult needs { std.sys.Fs } fails { reel.model.ReelError } {
+    let a = scrub(repo, from_frame, false)?
+    let b = scrub(repo, to_frame, false)?
+    diff_states(from_frame, to_frame, a.files.view_of(), b.files.view_of())
+}
+
+/// Instant verification scan finding the exact `pass -> fail` transition, its diff, and the linked Intent frame.
+pub fn bisect(repo: str, track_id: u64) -> reel.model.BisectResult needs { std.sys.Fs } fails { reel.model.ReelError } {
+    let meta = load_meta(repo)?
+    let eff_track = if track_id == 0 { meta.config.active_track } else { track_id }
+    let frames = read_all_frames(repo)?
+    let cuts_view = meta.cuts.view_of()
+
+    let last_pass: u64 = 0
+    let first_fail: u64 = 0
+    let fail_cmd: str = ""
+    let fail_sum: str = ""
+    let latest_intent_id: u64 = 0
+    let latest_intent_title: str = ""
+    let latest_intent_detail: str = ""
+    let linked_intent_id: u64 = 0
+    let linked_intent_title: str = ""
+    let linked_intent_detail: str = ""
+
+    for f in frames {
+        if f.track_id != eff_track {
+            continue
+        }
+        if is_frame_dropped(cuts_view, eff_track, f.frame_id) {
+            continue
+        }
+        if f.kind == "intent" {
+            latest_intent_id = f.frame_id
+            latest_intent_title = f.title.clone()
+            latest_intent_detail = f.detail.clone()
+        } else if f.kind == "verify" {
+            if f.status == "pass" {
+                last_pass = f.frame_id
+            } else if f.status == "fail" && last_pass > 0 {
+                first_fail = f.frame_id
+                fail_cmd = f.command.clone()
+                fail_sum = f.summary.clone()
+                linked_intent_id = latest_intent_id
+                linked_intent_title = latest_intent_title.clone()
+                linked_intent_detail = latest_intent_detail.clone()
+                break
+            }
+        }
+    }
+
+    if first_fail == 0 {
+        return reel.model.BisectResult {
+            found: false,
+            track_id: eff_track,
+            diff: reel.model.DiffResult { from_frame: 0, to_frame: 0, files: [] },
+        }
+    }
+
+    let d = diff(repo, last_pass, first_fail)?
+    reel.model.BisectResult {
+        found: true,
+        track_id: eff_track,
+        last_pass_frame: last_pass,
+        first_fail_frame: first_fail,
+        fail_command: fail_cmd,
+        fail_summary: fail_sum,
+        linked_intent_frame: linked_intent_id,
+        linked_intent_title: linked_intent_title,
+        linked_intent_detail: linked_intent_detail,
+        diff: d,
+    }
+}
+
+pub fn cut_rewind(repo: str, track_id: u64, to_frame: u64, reason: str) -> reel.model.CutOp needs { std.sys.Fs } fails { reel.model.ReelError } {
+    let meta = load_meta(repo)?
+    let eff_track = if track_id == 0 { meta.config.active_track } else { track_id }
+    let _ = ensure_track_exists(meta, eff_track)?
+    let op = reel.model.CutOp {
+        kind: "rewind",
+        from_frame: to_frame + 1,
+        to_frame,
+        track_id: eff_track,
+        reason: reason.clone(),
+    }
+    meta.cuts.push(op.clone())
+    save_meta(repo, meta)?
+    op
+}
+
+pub fn cut_drop(repo: str, track_id: u64, from_frame: u64, to_frame: u64, reason: str) -> reel.model.CutOp needs { std.sys.Fs } fails { reel.model.ReelError } {
+    let meta = load_meta(repo)?
+    let eff_track = if track_id == 0 { meta.config.active_track } else { track_id }
+    let _ = ensure_track_exists(meta, eff_track)?
+    let lo = std.num.min(from_frame, to_frame)
+    let hi = std.num.max(from_frame, to_frame)
+    let op = reel.model.CutOp {
+        kind: "drop",
+        from_frame: lo,
+        to_frame: hi,
+        track_id: eff_track,
+        reason: reason.clone(),
+    }
+    meta.cuts.push(op.clone())
+    save_meta(repo, meta)?
+    op
+}
+
+pub fn cut_recover(repo: str, track_id: u64, from_frame: u64, to_frame: u64, reason: str) -> reel.model.CutOp needs { std.sys.Fs } fails { reel.model.ReelError } {
+    let meta = load_meta(repo)?
+    let eff_track = if track_id == 0 { meta.config.active_track } else { track_id }
+    let _ = ensure_track_exists(meta, eff_track)?
+    let lo = std.num.min(from_frame, to_frame)
+    let hi = std.num.max(from_frame, to_frame)
+    let op = reel.model.CutOp {
+        kind: "recover",
+        from_frame: lo,
+        to_frame: hi,
+        track_id: eff_track,
+        reason: reason.clone(),
+    }
+    meta.cuts.push(op.clone())
+    save_meta(repo, meta)?
+    op
+}
+
+/// Cherry-picks the changes introduced in `[from_frame..=to_frame]` onto `target_track_id`.
+/// Applies cleanly when target matches base (or file is untouched); emits non-blocking conflict markers otherwise!
+pub fn cut_cherry_pick(
+    repo: str,
+    target_track_id: u64,
+    from_frame: u64,
+    to_frame: u64,
+    reason: str,
+) -> reel.model.CherryPickResult needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
+    let meta = load_meta(repo)?
+    let eff_target = if target_track_id == 0 { meta.config.active_track } else { target_track_id }
+    let ci = ensure_track_exists(meta, eff_target)?
+    let target_head = meta.cursors[ci].last_frame_id
+
+    let lo = std.num.min(from_frame, to_frame)
+    let hi = std.num.max(from_frame, to_frame)
+
+    // Determine base state immediately prior to `lo` on the source lineage
+    let src_lo = read_frame(repo, lo)?
+    let src_track = src_lo.track_id
+    let base_fid: u64 = 0
+    if lo > 1 {
+        // Walk backwards on source track or fall back to track parent
+        let all = read_all_frames(repo)?
+        for f in all {
+            if f.frame_id < lo && f.track_id == src_track {
+                base_fid = f.frame_id
+            }
+        }
+    }
+    if base_fid == 0 {
+        if find_track_idx(meta.tracks.view_of(), src_track) is .Some(ti) {
+            base_fid = meta.tracks[ti].parent_frame_id
+        }
+    }
+
+    let base_sc = scrub(repo, base_fid, false)?
+    let pick_sc = scrub(repo, hi, false)?
+    let target_sc = scrub(repo, target_head, false)?
+
+    let base_map = state_map_from_snapshot(base_sc.files.view_of())
+    let pick_map = state_map_from_snapshot(pick_sc.files.view_of())
+    let target_map = state_map_from_snapshot(target_sc.files.view_of())
+
+    let recorded_frames: Vec<u64> = []
+    let conflicts: Vec<str> = []
+
+    let session = ReelSession.open(repo)?
+    for pf in pick_sc.files {
+        let path = pf.path
+        let pick_val = pf.content
+        let base_val = if base_map.get_view(path) is .Some(v) { v.to_owned() } else { "" }
+        if pick_val == base_val {
+            // Unchanged by the picked range
+            continue
+        }
+        let target_val = if target_map.get_view(path) is .Some(v) { v.to_owned() } else { "" }
+        let merged = if target_val == base_val || target_val == pick_val || target_val.len() == 0 {
+            pick_val.clone()
+        } else {
+            conflicts.push(path.clone())
+            "<<<<<<< track-$eff_target\n$target_val\n=======\n$pick_val\n>>>>>>> cherry-pick-$lo..$hi\n"
+        }
+        let rf = session.record_edit(
+            eff_target,
+            "cherry-pick",
+            path,
+            0,
+            target_val.len(),
+            merged,
+            "patch",
+        ) catch {
+            e => {
+                let _ = try session.close()
+                fail e
+            }
+        }
+        recorded_frames.push(rf.frame_id)
+    }
+
+    let op = reel.model.CutOp {
+        kind: "cherry_pick",
+        from_frame: lo,
+        to_frame: hi,
+        track_id: eff_target,
+        reason: reason.clone(),
+    }
+    session.meta.cuts.push(op.clone())
+    session.close()?
+
+    reel.model.CherryPickResult {
+        cut: op,
+        recorded_frames,
+        conflicts,
+    }
+}
+
+/// Publishes a clean, optionally secret-redacted `.reel-bundle.json` with redaction count & verification proof.
+pub fn publish(
+    repo: str,
+    output_path: str,
+    redact_secrets: bool,
+) -> reel.model.PublishBundle needs { std.sys.Fs } fails { reel.model.ReelError } {
+    let meta = load_meta(repo)?
+    let all_frames = read_all_frames(repo)?
+    let cuts_view = meta.cuts.view_of()
+
+    let out_frames: Vec<reel.model.Frame> = []
+    let verifications: Vec<reel.model.VerificationProof> = []
+    let total_redactions: u64 = 0
+
+    for f in all_frames {
+        if is_frame_dropped(cuts_view, f.track_id, f.frame_id) {
+            continue
+        }
+        let cf = f.clone()
+        if redact_secrets {
+            let r_ins = reel.redact.redact(cf.insert)
+            cf.insert = r_ins.text
+            total_redactions += r_ins.count
+
+            let r_tit = reel.redact.redact(cf.title)
+            cf.title = r_tit.text
+            total_redactions += r_tit.count
+
+            let r_det = reel.redact.redact(cf.detail)
+            cf.detail = r_det.text
+            total_redactions += r_det.count
+
+            let r_cmd = reel.redact.redact(cf.command)
+            cf.command = r_cmd.text
+            total_redactions += r_cmd.count
+
+            let r_sum = reel.redact.redact(cf.summary)
+            cf.summary = r_sum.text
+            total_redactions += r_sum.count
+
+            if cf.snapshot_files.len() > 0 {
+                let clean_snaps: Vec<reel.model.SnapshotFile> = Vec.with_capacity(cf.snapshot_files.len())
+                for sf in cf.snapshot_files {
+                    let rs = reel.redact.redact(sf.content)
+                    total_redactions += rs.count
+                    clean_snaps.push(reel.model.SnapshotFile { path: sf.path.clone(), content: rs.text })
+                }
+                cf.snapshot_files = clean_snaps
+            }
+        }
+        if cf.kind == "verify" {
+            verifications.push(reel.model.VerificationProof {
+                frame_id: cf.frame_id,
+                track_id: cf.track_id,
+                status: cf.status.clone(),
+                command: cf.command.clone(),
+                summary: cf.summary.clone(),
+                duration_ms: cf.duration_ms,
+            })
+        }
+        out_frames.push(cf)
+    }
+
+    let bundle = reel.model.PublishBundle {
+        version: reel.codec.TAPE_MAGIC,
+        redacted: redact_secrets,
+        redaction_count: total_redactions,
+        tracks: meta.tracks,
+        cuts: meta.cuts,
+        frames: out_frames,
+        verifications,
+    }
+
+    let json_text = std.json.encode(bundle)
+    let pretty = std.json.format_pretty(json_text) catch { _ => json_text }
+    let parent_res = try std.path.parent(output_path)
+    if parent_res is .Ok(p) {
+        if p.len() > 0 && p != "/" && p != "." {
+            std.sys.Fs.make_dir_all(p) catch { e => fail map_io(e) }
+        }
+    }
+    std.sys.Fs.write(output_path, std.bytes.of_str(pretty)) catch { e => fail map_io(e) }
+    bundle
+}
+
+pub const WATCH_MAX_FILE_BYTES: u64 = 524_288 // 512 KiB
+
+priv fn should_skip_dir(name: str) -> bool {
+    match name {
+        ".git" | ".reel" | ".blood" | "node_modules" | "target" | "bin" | "dist" | "build" => true,
+        _ => false,
+    }
+}
+
+priv fn has_nul_byte(bytes: [u8]) -> bool {
+    for b in bytes {
+        if b == 0 {
+            return true
+        }
+    }
+    false
+}
+
+/// Computes a compact UTF-8-char-boundary-safe `(offset, delete_len, insert)` patch turning `old_s` into `new_s`.
+priv fn compute_minimal_patch(old_s: str, new_s: str) -> (u64, u64, str) {
+    let old_b = std.bytes.of_str(old_s)
+    let new_b = std.bytes.of_str(new_s)
+    let old_len = old_s.len()
+    let new_len = new_s.len()
+
+    let pref = std.bytes.common_prefix_len(old_b.view_of(), new_b.view_of())
+    while pref > 0 && (!old_s.is_char_boundary(pref) || !new_s.is_char_boundary(pref)) {
+        pref -= 1
+    }
+
+    let max_suf = std.num.min(old_len - pref, new_len - pref)
+    let suf: u64 = 0
+    while suf < max_suf && old_s.byte(old_len - 1 - suf) == new_s.byte(new_len - 1 - suf) {
+        suf += 1
+    }
+    while suf > 0 && (!old_s.is_char_boundary(old_len - suf) || !new_s.is_char_boundary(new_len - suf)) {
+        suf -= 1
+    }
+
+    let del_len = (old_len - suf) - pref
+    let ins_end = new_len - suf
+    let insert = if ins_end > pref { new_s[pref..ins_end].clone() } else { "" }
+    (pref, del_len, insert)
+}
+
+/// Walks text files under `repo` (skipping ignored dirs, binary files, and >512KB files),
+/// diffs against the latest reconstructed snapshot on `track_id`, and appends patch frames for every change.
+pub fn watch_once(
+    repo: str,
+    track_id: u64,
+    actor: str,
+) -> reel.model.WatchPassResult needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
+    let meta = load_meta(repo)?
+    let eff_track = if track_id == 0 { meta.config.active_track } else { track_id }
+    let ci = ensure_track_exists(meta, eff_track)?
+    let eff_actor = if actor.len() == 0 { "watcher" } else { actor.clone() }
+
+    // 1. Walk workspace files under `repo`
+    let disk_files: Map<str, str> = Map.new()
+    let scanned: u64 = 0
+    let stack: Vec<(str, str)> = [(repo.clone(), "")]
+
+    while stack.len() > 0 {
+        let (abs_dir, rel_pref) = stack.pop() catch { _ => break }
+        let entries_res = try std.sys.Fs.list(abs_dir)
+        let .Ok(entries) = entries_res else {
+            continue
+        }
+        for e in entries {
+            if e.kind is .Dir {
+                if should_skip_dir(e.name) {
+                    continue
+                }
+                let next_abs = std.path.join(abs_dir, e.name)
+                let next_rel = if rel_pref.len() == 0 { e.name.clone() } else { "$rel_pref/${e.name}" }
+                stack.push((next_abs, next_rel))
+            } else if e.kind is .File {
+                let abs_path = std.path.join(abs_dir, e.name)
+                let st_res = try std.sys.Fs.stat(abs_path)
+                if st_res is .Ok(st) {
+                    if st.len > WATCH_MAX_FILE_BYTES {
+                        continue
+                    }
+                }
+                let bytes_res = try std.sys.Fs.read(abs_path)
+                let .Ok(raw) = bytes_res else {
+                    continue
+                }
+                let bview = raw.view_of()
+                if bview.len() > WATCH_MAX_FILE_BYTES || has_nul_byte(bview) {
+                    continue
+                }
+                let txt_res = try std.text.from_utf8_slice(bview)
+                let .Ok(txt) = txt_res else {
+                    continue
+                }
+                let rel_path = if rel_pref.len() == 0 { e.name.clone() } else { "$rel_pref/${e.name}" }
+                disk_files.insert(rel_path, txt)
+                scanned += 1
+            }
+        }
+    }
+
+    // 2. Reconstruct latest snapshot on `eff_track`
+    let last_fid = meta.cursors[ci].last_frame_id
+    let base_fid = if last_fid > 0 {
+        last_fid
+    } else if find_track_idx(meta.tracks.view_of(), eff_track) is .Some(ti) {
+        meta.tracks[ti].parent_frame_id
+    } else {
+        0
+    }
+    let snap_map: Map<str, str> = if base_fid > 0 {
+        let sc = scrub(repo, base_fid, false)?
+        state_map_from_snapshot(sc.files.view_of())
+    } else {
+        Map.new()
+    }
+
+    // 3. Collect union of all paths in deterministic sorted order
+    let path_set: Set<str> = Set.new()
+    for k in disk_files.keys_view() {
+        let _ = path_set.insert(k.clone())
+    }
+    for k in snap_map.keys_view() {
+        let _ = path_set.insert(k.clone())
+    }
+    let all_paths: Vec<str> = []
+    for p in path_set.items_view() {
+        all_paths.push(p.clone())
+    }
+    all_paths.sort()
+
+    // 4. Identify changes before opening session (zero write churn when idle)
+    let pending: Vec<(str, u64, u64, str)> = []
+    for p in all_paths {
+        let disk_opt = disk_files.get_view(p)
+        let snap_opt = snap_map.get_view(p)
+        if disk_opt is .Some(dv) {
+            let new_s = dv.to_owned()
+            let old_s = if snap_opt is .Some(sv) { sv.to_owned() } else { "" }
+            if snap_opt.is_none() || new_s != old_s {
+                let (off, del_len, ins) = compute_minimal_patch(old_s, new_s)
+                pending.push((p.clone(), off, del_len, ins))
+            }
+        } else if snap_opt is .Some(sv) {
+            let old_s = sv.to_owned()
+            if old_s.len() > 0 {
+                pending.push((p.clone(), 0, old_s.len(), ""))
+            }
+        }
+    }
+
+    let changed = pending.len()
+    if changed == 0 {
+        return reel.model.WatchPassResult {
+            scanned,
+            changed: 0,
+            frames_recorded: 0,
+            latest_frame: last_fid,
+        }
+    }
+
+    let session = ReelSession.open(repo)?
+    let frames_recorded: u64 = 0
+    let latest_frame: u64 = last_fid
+    for item in pending {
+        let (path, off, del_len, ins) = item
+        let rf = session.record_edit(eff_track, eff_actor, path, off, del_len, ins, "patch") catch {
+            e => {
+                let _ = try session.close()
+                fail e
+            }
+        }
+        frames_recorded += 1
+        latest_frame = rf.frame_id
+    }
+    session.close()?
+
+    reel.model.WatchPassResult {
+        scanned,
+        changed,
+        frames_recorded,
+        latest_frame,
+    }
+}
+
+/// Runs `watch_once` continuously as a silent background black-box daemon sleeping `interval_ms` between passes.
+pub fn watch_loop(
+    repo: str,
+    track_id: u64,
+    actor: str,
+    interval_ms: u64,
+) needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
+    let ms = if interval_ms == 0 { 500 } else { interval_ms }
+    let delay = std.time.Duration { ns: (ms * 1_000_000).to_i64() }
+    while true {
+        let _ = watch_once(repo, track_id, actor)?
+        std.sys.Clock.sleep(delay)
+    }
+}
+
+/// Human panic-button rewind: reconstructs workspace at `frame_id`, writes all files cleanly back to disk
+/// under `repo` (creating parent directories as needed), and records an `intent` frame so even the restore is reversible.
+pub fn restore(
+    repo: str,
+    frame_id: u64,
+    include_dropped: bool,
+) -> reel.model.RestoreResult needs { std.sys.Fs, std.sys.Clock } fails { reel.model.ReelError } {
+    let sc = scrub(repo, frame_id, include_dropped)?
+    let files_written: u64 = 0
+
+    for sf in sc.files {
+        let dest = std.path.join(repo, sf.path)
+        let parent_res = try std.path.parent(dest)
+        if parent_res is .Ok(p) {
+            if p.len() > 0 && p != "/" && p != "." {
+                std.sys.Fs.make_dir_all(p) catch { e => fail map_io(e) }
+            }
+        }
+        std.sys.Fs.write(dest, std.bytes.of_str(sf.content)) catch { e => fail map_io(e) }
+        files_written += 1
+    }
+
+    let _ = record_intent(
+        repo,
+        sc.track_id,
+        "human",
+        "restore to frame #$frame_id",
+        "Restored $files_written files to disk from frame #$frame_id (include_dropped=$include_dropped)",
+    )?
+
+    reel.model.RestoreResult {
+        restored_frame: frame_id,
+        files_written,
+    }
+}
+

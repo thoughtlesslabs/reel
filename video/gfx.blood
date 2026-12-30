@@ -1,0 +1,570 @@
+namespace reel_video
+
+/// Color helper
+pub fn rgb(r: u8, g: u8, b: u8) -> svg.Rgba8 {
+    svg.rgba(r, g, b, 255)
+}
+
+/// Palette constants — Obsidian & Electric Crimson
+pub fn col_bg() -> svg.Rgba8 { rgb(9, 11, 16) }
+pub fn col_panel() -> svg.Rgba8 { rgb(17, 21, 32) }
+pub fn col_panel_dark() -> svg.Rgba8 { rgb(12, 15, 23) }
+pub fn col_panel_hi() -> svg.Rgba8 { rgb(24, 30, 46) }
+pub fn col_border() -> svg.Rgba8 { rgb(36, 46, 70) }
+pub fn col_border_hi() -> svg.Rgba8 { rgb(56, 70, 102) }
+pub fn col_grid() -> svg.Rgba8 { rgb(22, 28, 44) }
+pub fn col_white() -> svg.Rgba8 { rgb(248, 250, 252) }
+pub fn col_text() -> svg.Rgba8 { rgb(226, 232, 240) }
+pub fn col_slate() -> svg.Rgba8 { rgb(148, 163, 184) }
+pub fn col_muted() -> svg.Rgba8 { rgb(100, 116, 139) }
+pub fn col_crimson() -> svg.Rgba8 { rgb(255, 59, 92) }
+pub fn col_crimson_dark() -> svg.Rgba8 { rgb(159, 18, 57) }
+pub fn col_cyan() -> svg.Rgba8 { rgb(56, 189, 248) }
+pub fn col_amber() -> svg.Rgba8 { rgb(245, 158, 11) }
+pub fn col_emerald() -> svg.Rgba8 { rgb(16, 185, 129) }
+pub fn col_red() -> svg.Rgba8 { rgb(239, 68, 68) }
+pub fn col_purple() -> svg.Rgba8 { rgb(167, 139, 250) }
+
+/// Font storage holding loaded TrueType font bytes
+pub struct FontPack {
+    pub sans_bold: Vec<u8>
+    pub sans_reg: Vec<u8>
+    pub mono_bold: Vec<u8>
+    pub mono_reg: Vec<u8>
+}
+
+pub fn load_fonts() -> FontPack needs { std.sys.Fs } fails { std.sys.IoError } {
+    let sb = std.sys.Fs.read("/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf")?
+    let sr = std.sys.Fs.read("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf")?
+    let mb = std.sys.Fs.read("/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf")?
+    let mr = std.sys.Fs.read("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf")?
+    FontPack {
+        sans_bold: move sb,
+        sans_reg: move sr,
+        mono_bold: move mb,
+        mono_reg: move mr,
+    }
+}
+
+@derive(Copy, Eq)
+pub enum FontKind {
+    SansBold,
+    SansReg,
+    MonoBold,
+    MonoReg,
+}
+
+/// Sink that transforms TrueType glyph outlines (Y-up font units) into an svg.PathBuf (Y-down pixels)
+pub struct GlyphSink {
+    pub path: svg.PathBuf
+    pub ox: f64
+    pub oy: f64
+    pub scale: f64
+}
+
+impl text.font.OutlineSink for GlyphSink {
+    fn move_to(mut sink: GlyphSink, x: f32, y: f32) {
+        sink.path.move_to(sink.ox + x.to_f64() * sink.scale, sink.oy - y.to_f64() * sink.scale)
+    }
+
+    fn line_to(mut sink: GlyphSink, x: f32, y: f32) {
+        sink.path.line_to(sink.ox + x.to_f64() * sink.scale, sink.oy - y.to_f64() * sink.scale)
+    }
+
+    fn quad_to(mut sink: GlyphSink, cx: f32, cy: f32, x: f32, y: f32) {
+        sink.path.quad_to(
+            sink.ox + cx.to_f64() * sink.scale,
+            sink.oy - cy.to_f64() * sink.scale,
+            sink.ox + x.to_f64() * sink.scale,
+            sink.oy - y.to_f64() * sink.scale,
+        )
+    }
+
+    fn cubic_to(mut sink: GlyphSink, c1x: f32, c1y: f32, c2x: f32, c2y: f32, x: f32, y: f32) {
+        sink.path.cubic_to(
+            sink.ox + c1x.to_f64() * sink.scale,
+            sink.oy - c1y.to_f64() * sink.scale,
+            sink.ox + c2x.to_f64() * sink.scale,
+            sink.oy - c2y.to_f64() * sink.scale,
+            sink.ox + x.to_f64() * sink.scale,
+            sink.oy - y.to_f64() * sink.scale,
+        )
+    }
+
+    fn close(mut sink: GlyphSink) {
+        sink.path.close()
+    }
+}
+
+/// Reusable vector rendering context (zero per-frame allocations)
+pub struct Gfx {
+    pub width: u64
+    pub height: u64
+    pub canvas: svg.Canvas
+    pub sc: svg.RasterScratch
+    pub stroke_sc: svg.StrokeScratch
+    pub path: svg.PathBuf
+    pub out_path: svg.PathBuf
+    pub grad_shader: svg.GradShader
+    pub font_sc: text.font.Scratch
+    pub sink: GlyphSink
+    pub rgba_buf: Vec<u8>
+}
+
+pub fn Gfx.new(w: u64, h: u64) -> Gfx fails { svg.Error } {
+    let canvas = svg.canvas_try_new(w, h)?
+    Gfx {
+        width: w,
+        height: h,
+        canvas: move canvas,
+        sc: svg.raster_scratch_new(w, h),
+        stroke_sc: svg.stroke_scratch_new(),
+        path: svg.path_buf_new(256),
+        out_path: svg.path_buf_new(512),
+        grad_shader: svg.grad_shader_new(),
+        font_sc: text.font.Scratch.new(),
+        sink: GlyphSink {
+            path: svg.path_buf_new(2048),
+            ox: 0.0,
+            oy: 0.0,
+            scale: 1.0,
+        },
+        rgba_buf: Vec.with_capacity<u8>(w * h * 4),
+    }
+}
+
+pub fn Gfx.clear(mut g: Gfx, c: svg.Rgba8) {
+    svg.canvas_clear(mut g.canvas, svg.pack_premul(c, 1.0))
+}
+
+pub fn Gfx.fill_rect(mut g: Gfx, x: f64, y: f64, w: f64, h: f64, r: f64, c: svg.Rgba8, alpha: f64) {
+    if alpha <= 0.002 || w <= 0.0 || h <= 0.0 { return }
+    let a = std.f64.clamp(alpha, 0.0, 1.0)
+    g.path.clear()
+    svg.build_rect_path(mut g.path, x, y, w, h, r, r)
+    svg.raster_fill_solid(
+        mut g.canvas,
+        g.path,
+        svg.tf_identity(),
+        .NonZero,
+        svg.pack_premul(c, a),
+        mut g.sc,
+    )
+}
+
+pub fn Gfx.stroke_rect(mut g: Gfx, x: f64, y: f64, w: f64, h: f64, r: f64, sw: f64, c: svg.Rgba8, alpha: f64) {
+    if alpha <= 0.002 || w <= 0.0 || h <= 0.0 || sw <= 0.0 { return }
+    let a = std.f64.clamp(alpha, 0.0, 1.0)
+    g.path.clear()
+    svg.build_rect_path(mut g.path, x, y, w, h, r, r)
+    g.out_path.clear()
+    let st = svg.StrokeStyle {
+        width: sw,
+        cap: .Round,
+        join: .Round,
+        miter_limit: 4.0,
+    }
+    svg.expand_stroke(g.path, st, 0.25, mut g.stroke_sc, mut g.out_path)
+    svg.raster_fill_solid(
+        mut g.canvas,
+        g.out_path,
+        svg.tf_identity(),
+        .NonZero,
+        svg.pack_premul(c, a),
+        mut g.sc,
+    )
+}
+
+pub fn Gfx.fill_circle(mut g: Gfx, cx: f64, cy: f64, r: f64, c: svg.Rgba8, alpha: f64) {
+    if alpha <= 0.002 || r <= 0.0 { return }
+    let a = std.f64.clamp(alpha, 0.0, 1.0)
+    g.path.clear()
+    svg.build_ellipse_path(mut g.path, cx, cy, r, r)
+    svg.raster_fill_solid(
+        mut g.canvas,
+        g.path,
+        svg.tf_identity(),
+        .NonZero,
+        svg.pack_premul(c, a),
+        mut g.sc,
+    )
+}
+
+pub fn Gfx.fill_ellipse(mut g: Gfx, cx: f64, cy: f64, rx: f64, ry: f64, c: svg.Rgba8, alpha: f64) {
+    if alpha <= 0.002 || rx <= 0.0 || ry <= 0.0 { return }
+    let a = std.f64.clamp(alpha, 0.0, 1.0)
+    g.path.clear()
+    svg.build_ellipse_path(mut g.path, cx, cy, rx, ry)
+    svg.raster_fill_solid(
+        mut g.canvas,
+        g.path,
+        svg.tf_identity(),
+        .NonZero,
+        svg.pack_premul(c, a),
+        mut g.sc,
+    )
+}
+
+/// Smooth 12-layer Gaussian-weighted ambient glow (zero visible ring banding)
+pub fn Gfx.fill_glow(mut g: Gfx, cx: f64, cy: f64, rx: f64, ry: f64, c: svg.Rgba8, peak_alpha: f64) {
+    if peak_alpha <= 0.002 { return }
+    let layers: u64 = 12
+    let step_a = peak_alpha / 6.2
+    for i in 0..layers {
+        let frac = 1.0 - (i.to_f64() / layers.to_f64()) * 0.86
+        let weight = 0.55 + 0.45 * (1.0 - frac)
+        g.fill_ellipse(cx, cy, rx * frac, ry * frac, c, step_a * weight)
+    }
+}
+
+pub fn Gfx.draw_line(mut g: Gfx, x1: f64, y1: f64, x2: f64, y2: f64, sw: f64, c: svg.Rgba8, alpha: f64) {
+    if alpha <= 0.002 || sw <= 0.0 { return }
+    let a = std.f64.clamp(alpha, 0.0, 1.0)
+    g.path.clear()
+    g.path.move_to(x1, y1)
+    g.path.line_to(x2, y2)
+    g.out_path.clear()
+    let st = svg.StrokeStyle {
+        width: sw,
+        cap: .Round,
+        join: .Round,
+        miter_limit: 4.0,
+    }
+    svg.expand_stroke(g.path, st, 0.25, mut g.stroke_sc, mut g.out_path)
+    svg.raster_fill_solid(
+        mut g.canvas,
+        g.out_path,
+        svg.tf_identity(),
+        .NonZero,
+        svg.pack_premul(c, a),
+        mut g.sc,
+    )
+}
+
+pub fn Gfx.fill_grad_rect(
+    mut g: Gfx,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    r: f64,
+    c0: svg.Rgba8,
+    a0: f64,
+    c1: svg.Rgba8,
+    a1: f64,
+    vertical: bool,
+    opacity: f64,
+) {
+    if opacity <= 0.002 || w <= 0.0 || h <= 0.0 { return }
+    g.path.clear()
+    svg.build_rect_path(mut g.path, x, y, w, h, r, r)
+    let grad = svg.linear_gradient_new(svg.span_empty())
+    grad.units = .ObjectBoundingBox
+    grad.has_units = true
+    grad.x1 = 0.0
+    grad.y1 = 0.0
+    grad.x2 = if vertical { 0.0 } else { 1.0 }
+    grad.y2 = if vertical { 1.0 } else { 0.0 }
+    grad.has_x1 = true
+    grad.has_y1 = true
+    grad.has_x2 = true
+    grad.has_y2 = true
+    grad.stops.push(svg.GradStop { offset: 0.0, color: c0, opacity: std.f64.clamp(a0, 0.0, 1.0) })
+    grad.stops.push(svg.GradStop { offset: 1.0, color: c1, opacity: std.f64.clamp(a1, 0.0, 1.0) })
+    let bbox = svg.path_bbox(g.path)
+    let ok = svg.prepare_linear_gradient(grad, svg.tf_identity(), bbox, std.f64.clamp(opacity, 0.0, 1.0), mut g.grad_shader)
+    if ok {
+        svg.raster_fill_gradient(mut g.canvas, g.path, svg.tf_identity(), .NonZero, g.grad_shader, mut g.sc)
+    }
+}
+
+/// Fill diagonal hatch lines clipped inside a rectangle (for dropped / muted NLE clip)
+pub fn Gfx.draw_hatch_rect(mut g: Gfx, x: f64, y: f64, w: f64, h: f64, step: f64, sw: f64, c: svg.Rgba8, alpha: f64) {
+    if alpha <= 0.002 || w <= 0.0 || h <= 0.0 { return }
+    let a = std.f64.clamp(alpha, 0.0, 1.0)
+    g.path.clear()
+    let d: f64 = -h
+    while d < w + h {
+        // Line from (x + d, y + h) to (x + d + h, y), clipped to [x, x+w] x [y, y+h]
+        let x1 = x + d
+        let y1 = y + h
+        let x2 = x + d + h
+        let y2 = y
+        // Clip left edge x
+        let cx1 = x1
+        let cy1 = y1
+        if cx1 < x {
+            let diff = x - cx1
+            cx1 = x
+            cy1 = y1 - diff
+        }
+        // Clip right edge x + w
+        let cx2 = x2
+        let cy2 = y2
+        if cx2 > x + w {
+            let diff = cx2 - (x + w)
+            cx2 = x + w
+            cy2 = y2 + diff
+        }
+        if cx1 < cx2 && cy1 > y && cy2 < y + h {
+            g.path.move_to(cx1, cy1)
+            g.path.line_to(cx2, cy2)
+        }
+        d += step
+    }
+    g.out_path.clear()
+    let st = svg.StrokeStyle {
+        width: sw,
+        cap: .Butt,
+        join: .Miter,
+        miter_limit: 2.0,
+    }
+    svg.expand_stroke(g.path, st, 0.5, mut g.stroke_sc, mut g.out_path)
+    svg.raster_fill_solid(
+        mut g.canvas,
+        g.out_path,
+        svg.tf_identity(),
+        .NonZero,
+        svg.pack_premul(c, a),
+        mut g.sc,
+    )
+}
+
+priv fn font_bytes(fonts: FontPack, kind: FontKind) -> [u8] from { fonts } {
+    match kind {
+        .SansBold => fonts.sans_bold.view_of()
+        .SansReg => fonts.sans_reg.view_of()
+        .MonoBold => fonts.mono_bold.view_of()
+        .MonoReg => fonts.mono_reg.view_of()
+    }
+}
+
+/// Measure exact width of a string in pixels using TrueType advance + kerning
+pub fn measure_text(fonts: FontPack, kind: FontKind, s: str, size_px: f64, tracking: f64) -> f64 {
+    let bytes = font_bytes(fonts, kind)
+    let face = text.font.Face.from_bytes(bytes, 0) catch {
+        text.font.Error { .. } => return 0.0
+    }
+    let upem = face.metrics().units_per_em.to_f64()
+    if upem <= 0.0 { return 0.0 }
+    let scale = size_px / upem
+    let n = s.len()
+    let pos: u64 = 0
+    let width: f64 = 0.0
+    let prev: Option<text.font.GlyphId> = .None
+    let count: u64 = 0
+    while pos < n {
+        let dec = std.text.decode_char_bounded(s, pos, n)
+        let cp: u32 = dec.c
+        pos += dec.len
+        let gid = face.glyph_id(cp) ?? text.font.GlyphId.NOTDEF
+        if prev is .Some(pg) {
+            width += face.kern_advance(pg, gid).to_f64() * scale
+        }
+        if count > 0 {
+            width += tracking
+        }
+        width += face.advance_width(gid).to_f64() * scale
+        prev = .Some(gid)
+        count += 1
+    }
+    width
+}
+
+/// Draw crisp vector TrueType text at baseline (x, y)
+pub fn Gfx.draw_text(
+    mut g: Gfx,
+    fonts: FontPack,
+    kind: FontKind,
+    s: str,
+    x: f64,
+    y: f64,
+    size_px: f64,
+    tracking: f64,
+    c: svg.Rgba8,
+    alpha: f64,
+) {
+    if alpha <= 0.002 || s.is_empty() || size_px <= 0.5 { return }
+    let bytes = font_bytes(fonts, kind)
+    let face = text.font.Face.from_bytes(bytes, 0) catch {
+        text.font.Error { .. } => return
+    }
+    let upem = face.metrics().units_per_em.to_f64()
+    if upem <= 0.0 { return }
+    let scale = size_px / upem
+    g.sink.path.clear()
+    g.sink.scale = scale
+    g.sink.oy = y
+    let cx = x
+    let n = s.len()
+    let pos: u64 = 0
+    let prev: Option<text.font.GlyphId> = .None
+    let count: u64 = 0
+    while pos < n {
+        let dec = std.text.decode_char_bounded(s, pos, n)
+        let cp: u32 = dec.c
+        pos += dec.len
+        let gid = face.glyph_id(cp) ?? text.font.GlyphId.NOTDEF
+        if prev is .Some(pg) {
+            cx += face.kern_advance(pg, gid).to_f64() * scale
+        }
+        if count > 0 {
+            cx += tracking
+        }
+        g.sink.ox = cx
+        let outline_res = try face.outline_into(gid, mut g.font_sc, mut g.sink)
+        if outline_res.is_ok() {
+            cx += face.advance_width(gid).to_f64() * scale
+        } else {
+            cx += face.advance_width(gid).to_f64() * scale
+        }
+        prev = .Some(gid)
+        count += 1
+    }
+    let a = std.f64.clamp(alpha, 0.0, 1.0)
+    svg.raster_fill_solid(
+        mut g.canvas,
+        g.sink.path,
+        svg.tf_identity(),
+        .NonZero,
+        svg.pack_premul(c, a),
+        mut g.sc,
+    )
+}
+
+pub fn Gfx.draw_text_center(
+    mut g: Gfx,
+    fonts: FontPack,
+    kind: FontKind,
+    text: str,
+    cx: f64,
+    y: f64,
+    size_px: f64,
+    tracking: f64,
+    c: svg.Rgba8,
+    alpha: f64,
+) {
+    let w = measure_text(fonts, kind, text, size_px, tracking)
+    g.draw_text(fonts, kind, text, cx - w * 0.5, y, size_px, tracking, c, alpha)
+}
+
+pub fn Gfx.draw_text_right(
+    mut g: Gfx,
+    fonts: FontPack,
+    kind: FontKind,
+    text: str,
+    rx: f64,
+    y: f64,
+    size_px: f64,
+    tracking: f64,
+    c: svg.Rgba8,
+    alpha: f64,
+) {
+    let w = measure_text(fonts, kind, text, size_px, tracking)
+    g.draw_text(fonts, kind, text, rx - w, y, size_px, tracking, c, alpha)
+}
+
+/// Auto-sized rounded pill badge with optional leading status dot
+pub fn Gfx.draw_pill(
+    mut g: Gfx,
+    fonts: FontPack,
+    kind: FontKind,
+    label: str,
+    x: f64,
+    y: f64,
+    h: f64,
+    size_px: f64,
+    pad_x: f64,
+    bg: svg.Rgba8,
+    bg_alpha: f64,
+    border: svg.Rgba8,
+    border_alpha: f64,
+    fg: svg.Rgba8,
+    dot_opt: Option<svg.Rgba8>,
+    alpha: f64,
+) -> f64 {
+    let tw = measure_text(fonts, kind, label, size_px, 0.3)
+    let dot_space: f64 = if dot_opt is .Some(_) { 14.0 } else { 0.0 }
+    let w = tw + pad_x * 2.0 + dot_space
+    let r = h * 0.5
+    g.fill_rect(x, y, w, h, r, bg, bg_alpha * alpha)
+    g.stroke_rect(x, y, w, h, r, 1.25, border, border_alpha * alpha)
+    if dot_opt is .Some(dc) {
+        g.fill_circle(x + pad_x + 3.5, y + h * 0.5, 3.8, dc, alpha)
+    }
+    let baseline = y + h * 0.5 + size_px * 0.34
+    g.draw_text(fonts, kind, label, x + pad_x + dot_space, baseline, size_px, 0.3, fg, alpha)
+    w
+}
+
+/// Draw the custom vector REEL mark (rounded crimson square with 3 track bars + playhead needle)
+pub fn Gfx.draw_reel_mark(mut g: Gfx, x: f64, y: f64, size: f64, alpha: f64) {
+    if alpha <= 0.002 { return }
+    let r = size * 0.24
+    g.fill_glow(x + size * 0.5, y + size * 0.5, size * 0.95, size * 0.95, col_crimson(), 0.26 * alpha)
+    g.fill_grad_rect(x, y, size, size, r, col_crimson(), 1.0, col_crimson_dark(), 1.0, true, alpha)
+    g.stroke_rect(x, y, size, size, r, 1.5, col_white(), 0.25 * alpha)
+    // Three stylized NLE track bars inside icon
+    let p = size * 0.18
+    let bw = size - p * 2.0
+    let bh = size * 0.13
+    g.fill_rect(x + p, y + size * 0.24, bw * 0.58, bh, bh * 0.5, col_white(), 0.95 * alpha)
+    g.fill_rect(x + p + bw * 0.18, y + size * 0.44, bw * 0.78, bh, bh * 0.5, col_white(), 0.72 * alpha)
+    g.fill_rect(x + p + bw * 0.08, y + size * 0.64, bw * 0.65, bh, bh * 0.5, col_white(), 0.95 * alpha)
+    // Crisp vertical playhead needle slicing across tracks
+    let px = x + size * 0.56
+    g.fill_rect(px - 1.3, y + size * 0.13, 2.6, size * 0.74, 1.3, col_white(), alpha)
+    g.fill_circle(px, y + size * 0.15, size * 0.075, col_white(), alpha)
+}
+
+/// Subtle obsidian studio backdrop with technical grid and ambient glow
+pub fn Gfx.draw_studio_bg(mut g: Gfx, glow_x: f64, glow_y: f64, glow_col: svg.Rgba8, glow_strength: f64) {
+    g.clear(col_bg())
+    // Ambient glow
+    g.fill_glow(glow_x, glow_y, 520.0, 340.0, glow_col, glow_strength)
+    g.fill_glow(1120.0, 640.0, 420.0, 260.0, col_cyan(), 0.06)
+    // Technical grid (48px pitch)
+    let step: f64 = 48.0
+    g.path.clear()
+    let gx: f64 = 48.0
+    while gx < g.width.to_f64() {
+        g.path.move_to(gx, 0.0)
+        g.path.line_to(gx, g.height.to_f64())
+        gx += step
+    }
+    let gy: f64 = 48.0
+    while gy < g.height.to_f64() {
+        g.path.move_to(0.0, gy)
+        g.path.line_to(g.width.to_f64(), gy)
+        gy += step
+    }
+    g.out_path.clear()
+    let st = svg.StrokeStyle { width: 1.0, cap: .Butt, join: .Miter, miter_limit: 2.0 }
+    svg.expand_stroke(g.path, st, 0.5, mut g.stroke_sc, mut g.out_path)
+    svg.raster_fill_solid(
+        mut g.canvas,
+        g.out_path,
+        svg.tf_identity(),
+        .NonZero,
+        svg.pack_premul(col_grid(), 0.55),
+        mut g.sc,
+    )
+}
+
+/// Save current canvas as lossless PNG via Blood's `image.png.encode`
+pub fn Gfx.save_png(mut g: Gfx, out_path: str) needs { std.sys.Fs } fails { std.sys.IoError, image.Error } {
+    svg.canvas_to_rgba8(g.canvas, mut g.rgba_buf)
+    let img = image.Image {
+        w: g.width.to_u32(),
+        h: g.height.to_u32(),
+        pixels: g.rgba_buf.clone(),
+    }
+    let png = image.png.encode(img)?
+    std.sys.Fs.write(out_path, png)?
+}
+
+/// Stream raw straight RGBA8 bytes for current frame to stdout
+pub fn Gfx.write_rgba_stdout(mut g: Gfx) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    svg.canvas_to_rgba8(g.canvas, mut g.rgba_buf)
+    std.sys.Stdio.write_out(g.rgba_buf.view_of())?
+}

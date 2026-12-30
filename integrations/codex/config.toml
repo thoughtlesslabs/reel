@@ -1,0 +1,9 @@
+# Reel — Causal Flight Recorder & Multi-Agent NLE Timeline MCP Server
+# Copy into ~/.codex/config.toml or .codex/config.toml
+
+[mcp_servers.reel]
+command = "reel"
+args = ["mcp"]
+
+[mcp_servers.reel.env]
+REEL_ACTOR = "codex"

@@ -1,0 +1,5 @@
+Package {
+    name: "reel"
+    version: "0.1.0"
+    entry: "reel.main"
+}

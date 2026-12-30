@@ -1,0 +1,453 @@
+namespace reel.engine
+
+priv fn file_content(files: [reel.model.SnapshotFile], path: str) -> str {
+    for f in files {
+        if f.path == path {
+            return f.content.clone()
+        }
+    }
+    ""
+}
+
+test "init and config persistence" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let cfg = init("/repo", 64)?
+        assert cfg.version == "REEL0001"
+        assert cfg.keyframe_interval == 64
+        assert cfg.active_track == 1
+
+        let tracks = track_list("/repo")?
+        assert tracks.len() == 1
+        assert tracks[0].name == "main"
+
+        let tape = std.sys.Fs.read(tape_path("/repo"))?
+        reel.codec.verify_tape_header(tape.view_of())?
+    }
+}
+
+test "multi-track fork and lineage-aware scrub" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let _ = init("/repo", 3)?
+        // Track 1 builds base file
+        let f1 = record("/repo", 1, "human", "app.blood", 0, 0, "line1\n", "patch")?
+        let f2 = record("/repo", 1, "human", "app.blood", 6, 0, "line2\n", "patch")?
+        // Fork Track 2 at frame f2
+        let t2 = track_fork("/repo", "claude-opt", "claude", f2.frame_id, "#8b5cf6")?
+        assert t2.track_id == 2
+        assert t2.parent_track_id == 1
+        assert t2.parent_frame_id == f2.frame_id
+
+        // Track 1 keeps evolving independently (crosses I-frame at edit #3)
+        let f3 = record("/repo", 1, "human", "app.blood", 12, 0, "main-only\n", "patch")?
+        // Track 2 evolves independently from f2
+        let f_child1 = record("/repo", 2, "claude", "app.blood", 12, 0, "child-v1\n", "patch")?
+        let f_child2 = record("/repo", 2, "claude", "extra.blood", 0, 0, "pub fn fast() -> u64 { 42 }\n", "patch")?
+        let f_child3 = record("/repo", 2, "claude", "app.blood", 21, 0, "child-v2\n", "patch")?
+
+        // Scrub Track 1 head: must NOT contain child edits
+        let sc_main = scrub("/repo", f3.frame_id, false)?
+        assert file_content(sc_main.files.view_of(), "app.blood") == "line1\nline2\nmain-only\n"
+        assert file_content(sc_main.files.view_of(), "extra.blood") == ""
+
+        // Scrub Track 2 before child I-frame: inherits parent up to f2 + child edit 1
+        let sc_c1 = scrub("/repo", f_child1.frame_id, false)?
+        assert file_content(sc_c1.files.view_of(), "app.blood") == "line1\nline2\nchild-v1\n"
+
+        // Scrub Track 2 after child I-frame (edit #3 emitted I-frame): full merged state
+        let sc_c3 = scrub("/repo", f_child3.frame_id, false)?
+        assert file_content(sc_c3.files.view_of(), "app.blood") == "line1\nline2\nchild-v1\nchild-v2\n"
+        assert file_content(sc_c3.files.view_of(), "extra.blood") == "pub fn fast() -> u64 { 42 }\n"
+        assert f1.frame_id == 1
+        assert f_child2.track_id == 2
+    }
+}
+
+test "non-destructive drop and recover across I-frames" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        // Keyframe every 2 edits so I-frames sit right in the middle of our edits
+        let _ = init("/repo", 2)?
+        let f1 = record("/repo", 1, "human", "doc.txt", 0, 0, "A", "keystroke")?
+        let f2 = record("/repo", 1, "agent", "doc.txt", 1, 0, "B", "keystroke")?
+        // I-frame emitted right after f2 (frame 3)!
+        let f4 = record("/repo", 1, "agent", "doc.txt", 2, 0, "C", "keystroke")?
+        let f5 = record("/repo", 1, "human", "doc.txt", 3, 0, "D", "keystroke")?
+        // Another I-frame emitted after f5 (frame 6)!
+        let f7 = record("/repo", 1, "human", "doc.txt", 4, 0, "E", "keystroke")?
+
+        let tape_before = std.sys.Fs.read(tape_path("/repo"))?
+
+        // Drop rabbit-hole edits f2..=f4 (straddling the I-frame at frame 3!)
+        let _ = cut_drop("/repo", 1, f2.frame_id, f4.frame_id, "bad rabbit hole")?
+
+        // Active scrub skips B and C even though I-frame at frame 6 had them baked in!
+        let sc_dropped = scrub("/repo", f7.frame_id, false)?
+        assert file_content(sc_dropped.files.view_of(), "doc.txt") == "ADE"
+
+        // Scrub with include_dropped=true sees the full original Raw Tape
+        let sc_raw = scrub("/repo", f7.frame_id, true)?
+        assert file_content(sc_raw.files.view_of(), "doc.txt") == "ABCDE"
+
+        // Raw tape was never mutated!
+        let tape_after_drop = std.sys.Fs.read(tape_path("/repo"))?
+        assert tape_before == tape_after_drop
+
+        // Recover f2..=f4 -> full ABCDE restored!
+        let _ = cut_recover("/repo", 1, f2.frame_id, f4.frame_id, "actually needed it")?
+        let sc_rec = scrub("/repo", f7.frame_id, false)?
+        assert file_content(sc_rec.files.view_of(), "doc.txt") == "ABCDE"
+        assert f1.frame_id == 1
+        assert f5.frame_id > f4.frame_id
+    }
+}
+
+test "instant bisect finds exact pass-to-fail transition and linked intent" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let _ = init("/repo", 16)?
+        let _ = record_intent("/repo", 1, "human", "Initial calculator", "add add()")?
+        let _ = record("/repo", 1, "human", "calc.blood", 0, 0, "pub fn add(a: u64, b: u64) -> u64 { a + b }\n", "patch")?
+        let v_pass = record_verify("/repo", 1, "ci", "pass", "blood test", "all 10 tests pass", 42)?
+
+        let bad_intent = record_intent("/repo", 1, "agent", "Optimize arithmetic", "accidentally subtract")?
+        let _ = record("/repo", 1, "agent", "calc.blood", 0, 44, "pub fn add(a: u64, b: u64) -> u64 { a - b }\n", "patch")?
+        let v_fail = record_verify("/repo", 1, "ci", "fail", "blood test", "add(2,3) returned underflow", 19)?
+
+        let res = bisect("/repo", 1)?
+        assert res.found == true
+        assert res.last_pass_frame == v_pass.frame_id
+        assert res.first_fail_frame == v_fail.frame_id
+        assert res.linked_intent_frame == bad_intent.frame_id
+        assert res.linked_intent_title == "Optimize arithmetic"
+        assert res.diff.files.len() == 1
+        assert res.diff.files[0].path == "calc.blood"
+        assert res.diff.files[0].added == 1
+        assert res.diff.files[0].removed == 1
+    }
+}
+
+test "secret redaction scrubs all token families and publish reports count" {
+    let p_sk1 = "sk-live"
+    let p_sk2 = "sk-proj"
+    let p_gh1 = "ghp"
+    let p_gh2 = "gho"
+    let p_aws = "AKIA"
+    let p_slk = "xoxb"
+    let p_gcp = "AIza"
+    let p_jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9"
+    let p_pem = "-----BEGIN RSA PRIVATE KEY-----"
+    let p_pem_end = "-----END RSA PRIVATE KEY-----"
+    let sample = """
+    openai1 = ${p_sk1}-9876543210abcdef123456
+    openai2 = ${p_sk2}-abcdef1234567890xyz
+    gh1 = ${p_gh1}_1234567890abcdef1234567890abcdef
+    gh2 = ${p_gh2}_abcdef1234567890abcdef1234567890
+    aws = ${p_aws}IOSFODNN7EXAMPLE
+    slack = ${p_slk}-123456789012-123456789012-abcdefghijklmnop
+    google = ${p_gcp}SyDaGmWKa4JsXZ-HjGw7ISLn_3namBGqeQe
+    auth = Authorization: Bearer ${p_jwt}.payload.sig
+    ${p_pem}
+    MIIEpAIBAAKCAQEA0Z3VS5JJcds3xfn/ygWyF8PbnGy0AHB7Mhg
+    ${p_pem_end}
+    safe = hello_world_42
+    """
+    let r = reel.redact.redact(sample)
+    assert r.count == 9
+    assert !r.text.contains("${p_sk1}-")
+    assert !r.text.contains("${p_sk2}-")
+    assert !r.text.contains("${p_gh1}_")
+    assert !r.text.contains("${p_gh2}_")
+    assert !r.text.contains("${p_aws}IOSFODNN7EXAMPLE")
+    assert !r.text.contains("${p_slk}-")
+    assert !r.text.contains("${p_gcp}Sy")
+    assert !r.text.contains(p_jwt)
+    assert !r.text.contains("MIIEpAIBAAKCAQEA")
+    assert r.text.contains("[REDACTED:PEM_PRIVATE_KEY]")
+    assert r.text.contains("Bearer [REDACTED:BEARER_TOKEN]")
+    assert r.text.contains("safe = hello_world_42")
+
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let _ = init("/repo", 16)?
+        let _ = record("/repo", 1, "agent", "env.txt", 0, 0, "KEY=${p_sk1}-secret999999999\n", "patch")?
+        let _ = record_verify("/repo", 1, "ci", "pass", "blood test", "ok", 10)?
+        let bundle = publish("/repo", "/out/bundle.reel-bundle.json", true)?
+        assert bundle.redacted == true
+        assert bundle.redaction_count >= 1
+        assert bundle.verifications.len() == 1
+        let written = std.sys.Fs.read_text("/out/bundle.reel-bundle.json")?
+        assert !written.contains("sk-live-secret999999999")
+    }
+}
+
+test "cherry-pick clean merge and non-blocking conflict markers" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let _ = init("/repo", 16)?
+        let f1 = record("/repo", 1, "human", "shared.txt", 0, 0, "base\n", "patch")?
+        let _t2 = track_fork("/repo", "feat", "agent", f1.frame_id, "#f59e0b")?
+
+        // Track 2 adds a clean new file + modifies shared.txt
+        let c1 = record("/repo", 2, "agent", "clean.txt", 0, 0, "from-feat\n", "patch")?
+        let c2 = record("/repo", 2, "agent", "shared.txt", 0, 5, "feat-version\n", "patch")?
+
+        // Track 1 independently modifies shared.txt -> conflict on shared.txt, clean on clean.txt!
+        let _ = record("/repo", 1, "human", "shared.txt", 0, 5, "main-version\n", "patch")?
+
+        let res = cut_cherry_pick("/repo", 1, c1.frame_id, c2.frame_id, "bring feat into main")?
+        assert res.conflicts.len() == 1
+        assert res.conflicts[0] == "shared.txt"
+        assert res.recorded_frames.len() == 2
+
+        let head = load_meta("/repo")?.next_frame_id - 1
+        let sc = scrub("/repo", head, false)?
+        assert file_content(sc.files.view_of(), "clean.txt") == "from-feat\n"
+        let merged_shared = file_content(sc.files.view_of(), "shared.txt")
+        assert merged_shared.contains("<<<<<<<")
+        assert merged_shared.contains("main-version")
+        assert merged_shared.contains("feat-version")
+        assert merged_shared.contains(">>>>>>>")
+    }
+}
+
+test "CRC32 detects bit corruption in tape.bin" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let _ = init("/repo", 16)?
+        let f1 = record("/repo", 1, "human", "main.blood", 0, 0, "pub fn main() {}\n", "patch")?
+
+        // Corrupt a byte inside the payload of record 1
+        let bytes = std.sys.Fs.read(tape_path("/repo"))?
+        let target_idx = bytes.len() - 3
+        bytes[target_idx] = bytes[target_idx] ^ 0xFF
+        std.sys.Fs.write(tape_path("/repo"), bytes)?
+
+        let res = try read_frame("/repo", f1.frame_id)
+        assert res is .Err(reel.model.ReelError.CorruptTape { .. })
+    }
+}
+
+test "timeline zoom levels and diff" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let _ = init("/repo", 16)?
+        let f1 = record_intent("/repo", 1, "human", "Add greeting", "greet user")?
+        let f2 = record("/repo", 1, "human", "hi.txt", 0, 0, "hello\n", "keystroke")?
+        let f3 = record("/repo", 1, "human", "hi.txt", 6, 0, "world\n", "patch")?
+        let f4 = record_verify("/repo", 1, "ci", "pass", "test", "ok", 5)?
+        let _f5 = record_clip("/repo", 1, "greeting-feature", f1.frame_id, f4.frame_id)?
+
+        let tl_ks = timeline("/repo", 1, "keystroke", false)?
+        let tl_causal = timeline("/repo", 1, "causal", false)?
+        let tl_clip = timeline("/repo", 1, "clip", false)?
+        assert tl_ks.len() == 5
+        assert tl_causal.len() == 4
+        assert tl_clip.len() == 3
+
+        let d = diff("/repo", f2.frame_id, f3.frame_id)?
+        assert d.files.len() == 1
+        assert d.files[0].added == 1
+        assert d.files[0].removed == 0
+    }
+}
+
+test "mcp JSON-RPC initialize, tools/list, and tools/call" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let r_init = reel.mcp.handle_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}", "/mcp-repo")
+        assert r_init is .Some(s) && s.contains("\"protocolVersion\":\"2024-11-05\"")
+
+        let r_notif = reel.mcp.handle_line("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}", "/mcp-repo")
+        assert r_notif.is_none()
+
+        let r_list = reel.mcp.handle_line("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", "/mcp-repo")
+        assert r_list is .Some(s) && s.contains("\"reel_scrub\"") && s.contains("\"reel_bisect\"")
+
+        let r_call_init = reel.mcp.handle_line(
+            "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"reel_init\",\"arguments\":{\"keyframe_interval\":8}}}",
+            "/mcp-repo",
+        )
+        assert r_call_init is .Some(s) && s.contains("REEL0001")
+
+        let r_call_rec = reel.mcp.handle_line(
+            "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"reel_record\",\"arguments\":{\"file\":\"a.txt\",\"insert\":\"hi\"}}}",
+            "/mcp-repo",
+        )
+        assert r_call_rec is .Some(s) && s.contains("a.txt")
+    }
+}
+
+/// Property-based test 1: Random sequences of UTF-8 edits (including multi-byte Unicode scalars
+/// and arbitrary byte offsets) never panic and match naive ground-truth string replay across I-frames.
+test "prop: random utf8 edits match naive replay across iframes" (seed: u64, mut random: std.Tape) {
+    let _ = seed
+    let tokens: Vec<str> = ["a", "hello", "🚀", "日本語", "é", "\n", "fn()", "🦀✨"]
+    let steps = random.uint_span(4, 18)
+
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let _ = init("/prop1", 4)?
+        let expected: str = ""
+        let recorded_ids: Vec<u64> = []
+        let expected_at: Vec<str> = []
+
+        let i: u64 = 0
+        while i < steps {
+            let max_off = expected.len() + 4
+            let off = random.uint_span(0, max_off)
+            let del_len = random.uint_span(0, 8)
+            let tok_idx = random.pick(tokens.len())
+            let ins = tokens[tok_idx].clone()
+
+            let f = record("/prop1", 1, "fuzz", "utf8.txt", off, del_len, ins, "keystroke")?
+            expected = apply_edit_utf8(expected, off, del_len, ins)
+            recorded_ids.push(f.frame_id)
+            expected_at.push(expected.clone())
+            i += 1
+        }
+
+        // Verify scrubbing EVERY recorded frame matches naive ground-truth replay byte-for-byte
+        let j: u64 = 0
+        while j < recorded_ids.len() {
+            let sc = scrub("/prop1", recorded_ids[j], false)?
+            assert file_content(sc.files.view_of(), "utf8.txt") == expected_at[j]
+            j += 1
+        }
+    }
+}
+
+/// Property-based test 2: Random sequences of non-destructive drop + recover operations
+/// leave Raw Tape (`tape.bin`) 100% byte-for-byte lossless and full recovery restores exact state.
+test "prop: random drop and recover keeps raw tape lossless" (seed: u64, mut random: std.Tape) {
+    let _ = seed
+    let steps = random.uint_span(5, 16)
+    let ops = random.uint_span(3, 10)
+
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let _ = init("/prop2", 3)?
+        let last_fid: u64 = 0
+        let i: u64 = 0
+        while i < steps {
+            let f = record("/prop2", 1, "agent", "code.blood", 0, 0, "x$i;", "patch")?
+            last_fid = f.frame_id
+            i += 1
+        }
+
+        let orig_tape = std.sys.Fs.read(tape_path("/prop2"))?
+        let orig_state = scrub("/prop2", last_fid, false)?
+
+        let k: u64 = 0
+        while k < ops {
+            let a = random.uint_span(1, last_fid)
+            let b = random.uint_span(1, last_fid)
+            if random.bool() {
+                let _ = cut_drop("/prop2", 1, a, b, "prop-drop")?
+            } else {
+                let _ = cut_recover("/prop2", 1, a, b, "prop-recover")?
+            }
+            // Raw tape must ALWAYS remain 100% untouched byte-for-byte
+            let now_tape = std.sys.Fs.read(tape_path("/prop2"))?
+            assert now_tape == orig_tape
+
+            // Scrubbing with include_dropped=true must ALWAYS match original state
+            let raw_sc = scrub("/prop2", last_fid, true)?
+            assert raw_sc.files == orig_state.files
+            k += 1
+        }
+
+        // Recovering the entire range must restore the exact original workspace state!
+        let _ = cut_recover("/prop2", 1, 1, last_fid, "full-restore")?
+        let restored = scrub("/prop2", last_fid, false)?
+        assert restored.files == orig_state.files
+    }
+}
+
+test "watch_once captures creates, edits, deletes and skips ignored or binary files" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let _ = init("/wrepo", 16)?
+
+        // Create normal source files + ignored dirs + binary file + >512KB file
+        std.sys.Fs.make_dir_all("/wrepo/src")?
+        std.sys.Fs.make_dir_all("/wrepo/node_modules/pkg")?
+        std.sys.Fs.make_dir_all("/wrepo/.git")?
+        std.sys.Fs.write("/wrepo/src/app.blood", std.bytes.of_str("pub fn v() -> u64 { 1 }\n"))?
+        std.sys.Fs.write("/wrepo/README.md", std.bytes.of_str("# Hello\n"))?
+        std.sys.Fs.write("/wrepo/node_modules/pkg/index.js", std.bytes.of_str("ignored"))?
+        std.sys.Fs.write("/wrepo/.git/HEAD", std.bytes.of_str("ref: refs/heads/main\n"))?
+        let bin_bytes: Vec<u8> = [0x7F, 0x45, 0x4C, 0x46, 0x00, 0x01]
+        std.sys.Fs.write("/wrepo/binary.dat", bin_bytes)?
+        let huge = Vec.filled(530_000, 'a')
+        std.sys.Fs.write("/wrepo/huge.txt", huge)?
+
+        // Pass 1: captures only the 2 valid text files
+        let p1 = watch_once("/wrepo", 0, "blackbox")?
+        assert p1.scanned == 2
+        assert p1.changed == 2
+        assert p1.frames_recorded == 2
+        assert p1.latest_frame == 2
+
+        // Pass 2 (no disk changes): completely idempotent
+        let p2 = watch_once("/wrepo", 0, "blackbox")?
+        assert p2.scanned == 2
+        assert p2.changed == 0
+        assert p2.frames_recorded == 0
+        assert p2.latest_frame == 2
+
+        // Modify src/app.blood and delete README.md
+        std.sys.Fs.write("/wrepo/src/app.blood", std.bytes.of_str("pub fn v() -> u64 { 2 }\n"))?
+        std.sys.Fs.remove("/wrepo/README.md")?
+
+        let p3 = watch_once("/wrepo", 0, "blackbox")?
+        assert p3.scanned == 1
+        assert p3.changed == 2
+        assert p3.frames_recorded == 2
+
+        let sc = scrub("/wrepo", p3.latest_frame, false)?
+        assert file_content(sc.files.view_of(), "src/app.blood") == "pub fn v() -> u64 { 2 }\n"
+        assert file_content(sc.files.view_of(), "README.md") == ""
+
+        // Pass 4 after deletion: still idempotent!
+        let p4 = watch_once("/wrepo", 0, "blackbox")?
+        assert p4.changed == 0
+        assert p4.frames_recorded == 0
+    }
+}
+
+test "restore rewinds workspace on disk and records reversible intent plus MCP tools" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let _ = init("/rrepo", 16)?
+        std.sys.Fs.make_dir_all("/rrepo/pkg")?
+        std.sys.Fs.write("/rrepo/pkg/core.blood", std.bytes.of_str("pub fn status() -> str { \"good\" }\n"))?
+        let snap1 = watch_once("/rrepo", 1, "watcher")?
+        let good_frame = snap1.latest_frame
+
+        // Simulate runaway agent clobbering disk and deleting pkg/core.blood
+        std.sys.Fs.write("/rrepo/pkg/core.blood", std.bytes.of_str("BROKEN GARBAGE\n"))?
+        let snap2 = watch_once("/rrepo", 1, "watcher")?
+        assert snap2.changed == 1
+        std.sys.Fs.remove("/rrepo/pkg/core.blood")?
+
+        // Panic-button restore back to good_frame!
+        let rr = restore("/rrepo", good_frame, false)?
+        assert rr.restored_frame == good_frame
+        assert rr.files_written == 1
+        assert std.sys.Fs.read_text("/rrepo/pkg/core.blood")? == "pub fn status() -> str { \"good\" }\n"
+
+        // Verify restore appended a reversible intent frame
+        let tl = timeline("/rrepo", 1, "causal", false)?
+        let last_entry = tl[tl.len() - 1]
+        assert last_entry.kind == "intent"
+        assert last_entry.summary.contains("restore to frame #")
+
+        // Verify MCP reel_snapshot & reel_restore tools
+        let r_list = reel.mcp.handle_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}", "/rrepo")
+        assert r_list is .Some(s) && s.contains("\"reel_snapshot\"") && s.contains("\"reel_restore\"")
+
+        std.sys.Fs.write("/rrepo/pkg/core.blood", std.bytes.of_str("v3\n"))?
+        let r_snap = reel.mcp.handle_line(
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"reel_snapshot\",\"arguments\":{}}}",
+            "/rrepo",
+        )
+        assert r_snap is .Some(s) && s.contains("\\\"changed\\\":1")
+
+        let r_rest = reel.mcp.handle_line(
+            "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"reel_restore\",\"arguments\":{\"frame_id\":1}}}",
+            "/rrepo",
+        )
+        assert r_rest is .Some(s) && s.contains("\\\"restored_frame\\\":1")
+        assert std.sys.Fs.read_text("/rrepo/pkg/core.blood")? == "pub fn status() -> str { \"good\" }\n"
+    }
+}
+

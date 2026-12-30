@@ -1,0 +1,6 @@
+Package {
+    name: "reel_video"
+    version: "0.1.0"
+    entry: "reel_video.main"
+    deps: [Dep { name: "motion", source: .Blood }, Dep { name: "svg", source: .Blood }, Dep { name: "image", source: .Blood }, Dep { name: "audio", source: .Blood }, Dep { name: "math", source: .Blood }, Dep { name: "text.font", source: .Blood }]
+}

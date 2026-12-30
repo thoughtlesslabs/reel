@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "reel": {
+      "command": "reel",
+      "args": ["mcp"],
+      "env": {
+        "REEL_ACTOR": "t3code-agent"
+      }
+    }
+  }
+}

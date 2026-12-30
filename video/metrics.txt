@@ -1,0 +1,17 @@
+# Reel Launch Video Benchmark Metrics (Measured on Blood v0.0.28 native binary)
+# Reproduced via: reel bench --frames 100000 --keyframe-interval 128 --compare-git --json
+capture_val=362,186 ops/sec
+capture_sub=1.62 µs median · 8,016× faster than Git
+capture_git=45 commits/sec (22.1 ms avg)
+scrub_val=14,447 FPS
+scrub_sub=67.6 µs p50 across 100k frames
+scrub_git=~12 FPS (git checkout)
+bisect_val=< 100 µs
+bisect_sub=Zero checkouts · Zero rebuilds
+bisect_git=Minutes (git bisect)
+ram_val=3.66 MB RAM
+ram_sub=1.4 MB Blood binary · 7.2× smaller disk
+ram_git=147 MB disk (Git 100k)
+export_val=100% Clean Git
+export_sub=Redacted zstd tape → atomic commits
+export_git=WIP commit soup

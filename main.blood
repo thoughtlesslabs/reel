@@ -1,0 +1,383 @@
+namespace reel
+
+priv fn write_stdout(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(std.bytes.of_str(s).view_of())?
+}
+
+priv fn flag_str(args: [str], name: str, default_val: str) -> str {
+    let i: u64 = 0
+    while i < args.len() {
+        if args[i] == name && i + 1 < args.len() {
+            return args[i + 1].clone()
+        }
+        let prefix = "$name="
+        if args[i].starts_with(prefix) {
+            return args[i][prefix.len()..].clone()
+        }
+        i += 1
+    }
+    default_val.clone()
+}
+
+priv fn flag_u64(args: [str], name: str, default_val: u64) -> u64 {
+    let raw = flag_str(args, name, "")
+    if raw.len() == 0 {
+        return default_val
+    }
+    let parsed: Option<u64> = try std.num.parse_u64(raw)
+    parsed ?? default_val
+}
+
+priv fn has_flag(args: [str], name: str) -> bool {
+    for a in args {
+        if a == name {
+            return true
+        }
+    }
+    false
+}
+
+priv fn help_text() -> str {
+    """
+    reel 0.1.0 — Causal Flight Recorder & Multi-Agent NLE Timeline (Blood native)
+
+USAGE:
+  reel <command> [options]
+
+COMMANDS:
+  init            [--repo DIR] [--keyframe-interval N] [--json]
+  track fork      --name NAME [--actor ACTOR] [--from-frame N] [--color HEX] [--repo DIR] [--json]
+  track list      [--repo DIR] [--json]
+  record          --file PATH [--offset N] [--delete-len N] [--insert TEXT] [--kind patch|keystroke] [--track N] [--actor ACTOR] [--repo DIR] [--json]
+  intent          --title TITLE [--detail TEXT] [--track N] [--actor ACTOR] [--repo DIR] [--json]
+  verify          --status pass|fail --command CMD [--summary TEXT] [--duration-ms N] [--track N] [--actor ACTOR] [--repo DIR] [--json]
+  clip            --label LABEL --from N --to N [--track N] [--repo DIR] [--json]
+  scrub           --frame N [--include-dropped] [--repo DIR] [--json]
+  timeline        [--track N] [--zoom keystroke|causal|clip] [--include-dropped] [--repo DIR] [--json]
+  diff            --from N --to N [--repo DIR] [--json]
+  bisect          [--track N] [--repo DIR] [--json]
+  cut rewind      --to N [--track N] [--reason TEXT] [--repo DIR] [--json]
+  cut drop        --from N --to N [--track N] [--reason TEXT] [--repo DIR] [--json]
+  cut recover     --from N --to N [--track N] [--reason TEXT] [--repo DIR] [--json]
+  cut cherry-pick --from N --to N [--track N] [--reason TEXT] [--repo DIR] [--json]
+  publish         --out PATH [--no-redact] [--repo DIR] [--json]
+  watch           [--repo DIR] [--interval-ms N] [--once] [--track N] [--actor ACTOR] [--json]
+  restore         --frame N [--include-dropped] [--repo DIR] [--json]
+  git-export      --target DIR [--track N] [--repo DIR] [--json]
+  git-import      --source DIR [--repo DIR] [--json]
+  bench           [--frames N] [--keyframe-interval N] [--compare-git] [--json]
+  mcp             [--repo DIR]
+  --help, -h      Show this help message
+  --version, -V   Show version
+"""
+}
+
+priv fn dispatch(args: [str]) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Stdio } fails { reel.model.ReelError } {
+    if args.len() == 0 {
+        return help_text()
+    }
+    let cmd = args[0]
+    if cmd == "--help" || cmd == "-h" || cmd == "help" {
+        return help_text()
+    }
+    if cmd == "--version" || cmd == "-V" || cmd == "version" {
+        return "reel 0.1.0 (REEL0001 native blood)\n"
+    }
+
+    let repo = flag_str(args, "--repo", ".")
+    let as_json = has_flag(args, "--json")
+
+    if cmd == "init" {
+        let k = flag_u64(args, "--keyframe-interval", 128)
+        let cfg = reel.engine.init(repo, k)?
+        if as_json {
+            return "${std.json.encode(cfg)}\n"
+        }
+        return "Initialized Reel repo at $repo (version=${cfg.version}, keyframe_interval=${cfg.keyframe_interval})\n"
+    }
+
+    if cmd == "track" {
+        if args.len() < 2 {
+            fail reel.model.ReelError.InvalidArg { msg: "usage: reel track <fork|list>" }
+        }
+        let sub = args[1]
+        if sub == "fork" {
+            let name = flag_str(args, "--name", "agent-fork")
+            let actor = flag_str(args, "--actor", "agent")
+            let from_f = flag_u64(args, "--from-frame", 0)
+            let color = flag_str(args, "--color", "#10b981")
+            let tr = reel.engine.track_fork(repo, name, actor, from_f, color)?
+            if as_json {
+                return "${std.json.encode(tr)}\n"
+            }
+            return "Forked track #${tr.track_id} '${tr.name}' from frame ${tr.parent_frame_id} (actor=${tr.actor})\n"
+        }
+        if sub == "list" {
+            let tracks = reel.engine.track_list(repo)?
+            if as_json {
+                return "${std.json.encode(tracks)}\n"
+            }
+            let out = std.bytes.Bytes.new()
+            for t in tracks {
+                out.push_str("#${t.track_id}\t${t.name}\tactor=${t.actor}\tparent=${t.parent_track_id}@${t.parent_frame_id}\tcolor=${t.color}\n")
+            }
+            return out.to_str() catch { _ => "" }
+        }
+        fail reel.model.ReelError.InvalidArg { msg: "unknown track subcommand '$sub'" }
+    }
+
+    if cmd == "record" {
+        let tid = flag_u64(args, "--track", 1)
+        let actor = flag_str(args, "--actor", "human")
+        let file = flag_str(args, "--file", "")
+        if file.len() == 0 {
+            fail reel.model.ReelError.InvalidArg { msg: "record requires --file PATH" }
+        }
+        let offset = flag_u64(args, "--offset", 0)
+        let delete_len = flag_u64(args, "--delete-len", 0)
+        let insert = flag_str(args, "--insert", "")
+        let kind = flag_str(args, "--kind", "patch")
+        let f = reel.engine.record(repo, tid, actor, file, offset, delete_len, insert, kind)?
+        if as_json {
+            return "${std.json.encode(f)}\n"
+        }
+        return "Recorded frame #${f.frame_id} (${f.kind}) on track ${f.track_id}: ${f.file}\n"
+    }
+
+    if cmd == "intent" {
+        let tid = flag_u64(args, "--track", 1)
+        let actor = flag_str(args, "--actor", "agent")
+        let title = flag_str(args, "--title", "")
+        let detail = flag_str(args, "--detail", "")
+        let f = reel.engine.record_intent(repo, tid, actor, title, detail)?
+        if as_json {
+            return "${std.json.encode(f)}\n"
+        }
+        return "Recorded intent frame #${f.frame_id}: ${f.title}\n"
+    }
+
+    if cmd == "verify" {
+        let tid = flag_u64(args, "--track", 1)
+        let actor = flag_str(args, "--actor", "agent")
+        let status = flag_str(args, "--status", "pass")
+        let command = flag_str(args, "--command", "")
+        let summary = flag_str(args, "--summary", "")
+        let dur = flag_u64(args, "--duration-ms", 0)
+        let f = reel.engine.record_verify(repo, tid, actor, status, command, summary, dur)?
+        if as_json {
+            return "${std.json.encode(f)}\n"
+        }
+        return "Recorded verify frame #${f.frame_id} [${f.status}] ${f.command} (${f.duration_ms}ms)\n"
+    }
+
+    if cmd == "clip" {
+        let tid = flag_u64(args, "--track", 1)
+        let label = flag_str(args, "--label", "clip")
+        let from_f = flag_u64(args, "--from", 1)
+        let to_f = flag_u64(args, "--to", 1)
+        let f = reel.engine.record_clip(repo, tid, label, from_f, to_f)?
+        if as_json {
+            return "${std.json.encode(f)}\n"
+        }
+        return "Recorded clip frame #${f.frame_id} '${f.label}' [${f.from_frame}..${f.to_frame}]\n"
+    }
+
+    if cmd == "scrub" {
+        let fid = flag_u64(args, "--frame", 0)
+        let inc = has_flag(args, "--include-dropped")
+        let sc = reel.engine.scrub(repo, fid, inc)?
+        if as_json {
+            return "${std.json.encode(sc)}\n"
+        }
+        let out = std.bytes.Bytes.new()
+        out.push_str("Scrubbed frame #${sc.frame_id} (track=${sc.track_id}, iframe=${sc.used_iframe_id}, replayed=${sc.replayed_frames}, files=${sc.files.len()})\n")
+        for sf in sc.files {
+            out.push_str("--- ${sf.path} (${sf.content.len()}B) ---\n${sf.content}\n")
+        }
+        return out.to_str() catch { _ => "" }
+    }
+
+    if cmd == "timeline" {
+        let tid = flag_u64(args, "--track", 0)
+        let zoom = flag_str(args, "--zoom", "causal")
+        let inc = has_flag(args, "--include-dropped")
+        let entries = reel.engine.timeline(repo, tid, zoom, inc)?
+        if as_json {
+            return "${std.json.encode(entries)}\n"
+        }
+        let out = std.bytes.Bytes.new()
+        for e in entries {
+            let drop_tag = if e.dropped { " [DROPPED]" } else { "" }
+            out.push_str("#${e.frame_id}\tT${e.track_id}\t${e.kind}\t${e.actor}\t${e.summary}$drop_tag\n")
+        }
+        return out.to_str() catch { _ => "" }
+    }
+
+    if cmd == "diff" {
+        let from_f = flag_u64(args, "--from", 0)
+        let to_f = flag_u64(args, "--to", 0)
+        let d = reel.engine.diff(repo, from_f, to_f)?
+        if as_json {
+            return "${std.json.encode(d)}\n"
+        }
+        let out = std.bytes.Bytes.new()
+        out.push_str("Diff frame #${d.from_frame} -> #${d.to_frame} (${d.files.len()} files changed)\n")
+        for fd in d.files {
+            out.push_str("== ${fd.path} [${fd.status}] +${fd.added}/-${fd.removed} ==\n")
+            for dl in fd.lines {
+                out.push_str("${dl.op}${dl.text}\n")
+            }
+        }
+        return out.to_str() catch { _ => "" }
+    }
+
+    if cmd == "bisect" {
+        let tid = flag_u64(args, "--track", 0)
+        let b = reel.engine.bisect(repo, tid)?
+        if as_json {
+            return "${std.json.encode(b)}\n"
+        }
+        if !b.found {
+            return "No pass -> fail verification transition found on track ${b.track_id}\n"
+        }
+        return "Regression found on track ${b.track_id}: pass=#${b.last_pass_frame} -> fail=#${b.first_fail_frame} (${b.fail_command}: ${b.fail_summary}) | linked intent #${b.linked_intent_frame}: ${b.linked_intent_title}\n"
+    }
+
+    if cmd == "cut" {
+        if args.len() < 2 {
+            fail reel.model.ReelError.InvalidArg { msg: "usage: reel cut <rewind|drop|recover|cherry-pick>" }
+        }
+        let sub = args[1]
+        let tid = flag_u64(args, "--track", 0)
+        let reason = flag_str(args, "--reason", "")
+        if sub == "rewind" {
+            let to_f = flag_u64(args, "--to", 0)
+            let op = reel.engine.cut_rewind(repo, tid, to_f, reason)?
+            if as_json { return "${std.json.encode(op)}\n" }
+            return "Rewound track ${op.track_id} to frame #${op.to_frame}\n"
+        }
+        if sub == "drop" {
+            let from_f = flag_u64(args, "--from", 0)
+            let to_f = flag_u64(args, "--to", 0)
+            let op = reel.engine.cut_drop(repo, tid, from_f, to_f, reason)?
+            if as_json { return "${std.json.encode(op)}\n" }
+            return "Dropped frames [${op.from_frame}..${op.to_frame}] on track ${op.track_id}\n"
+        }
+        if sub == "recover" {
+            let from_f = flag_u64(args, "--from", 0)
+            let to_f = flag_u64(args, "--to", 0)
+            let op = reel.engine.cut_recover(repo, tid, from_f, to_f, reason)?
+            if as_json { return "${std.json.encode(op)}\n" }
+            return "Recovered frames [${op.from_frame}..${op.to_frame}] on track ${op.track_id}\n"
+        }
+        if sub == "cherry-pick" {
+            let from_f = flag_u64(args, "--from", 0)
+            let to_f = flag_u64(args, "--to", 0)
+            let res = reel.engine.cut_cherry_pick(repo, tid, from_f, to_f, reason)?
+            if as_json { return "${std.json.encode(res)}\n" }
+            return "Cherry-picked [${from_f}..${to_f}] onto track ${res.cut.track_id} (${res.recorded_frames.len()} frames, ${res.conflicts.len()} conflicts)\n"
+        }
+        fail reel.model.ReelError.InvalidArg { msg: "unknown cut subcommand '$sub'" }
+    }
+
+    if cmd == "publish" {
+        let out_path = flag_str(args, "--out", "reel-export.reel-bundle.json")
+        let redact_secrets = !has_flag(args, "--no-redact")
+        let bundle = reel.engine.publish(repo, out_path, redact_secrets)?
+        if as_json {
+            return "${std.json.encode(bundle)}\n"
+        }
+        return "Published $out_path (${bundle.frames.len()} frames, ${bundle.verifications.len()} verifications, ${bundle.redaction_count} secrets redacted)\n"
+    }
+
+    if cmd == "git-export" {
+        let target = flag_str(args, "--target", "")
+        if target.len() == 0 {
+            fail reel.model.ReelError.InvalidArg { msg: "git-export requires --target DIR" }
+        }
+        let tid = flag_u64(args, "--track", 0)
+        let res = reel.git_bridge.git_export(repo, target, tid)?
+        if as_json {
+            return "${std.json.encode(res)}\n"
+        }
+        return "Exported ${res.commits_created} clean Git commits to ${res.target_dir} (${res.redaction_count} secrets redacted, ${res.skipped_dropped_frames} dropped frames skipped)\n"
+    }
+
+    if cmd == "git-import" {
+        let source = flag_str(args, "--source", ".")
+        let res = reel.git_bridge.git_import(repo, source)?
+        if as_json {
+            return "${std.json.encode(res)}\n"
+        }
+        return "Imported ${res.commits_imported} Git commits (${res.frames_recorded} frames) from ${res.source_dir}\n"
+    }
+
+    if cmd == "bench" {
+        let frames = flag_u64(args, "--frames", 100_000)
+        let k = flag_u64(args, "--keyframe-interval", 128)
+        let cmp_git = has_flag(args, "--compare-git")
+        let report = reel.bench.run_bench(frames, k, cmp_git)?
+        if as_json {
+            let enc = std.json.encode(report)
+            let pretty = std.json.format_pretty(enc) catch { _ => enc }
+            return "$pretty\n"
+        }
+        return "Reel bench (${report.frames} frames, K=${report.keyframe_interval}): capture=${report.capture_total_ms}ms (${report.capture_ops_per_sec} ops/s, p50=${report.capture_p50_us}us, p99=${report.capture_p99_us}us) | scrub avg=${report.scrub_avg_us}us (${report.scrub_fps} FPS) | disk=${report.total_compressed_bytes}B (${report.compression_ratio}x) | RSS=${report.peak_rss_kb}KB\n"
+    }
+
+    if cmd == "watch" {
+        let tid = flag_u64(args, "--track", 0)
+        let actor = flag_str(args, "--actor", "watcher")
+        let interval_ms = flag_u64(args, "--interval-ms", 500)
+        if has_flag(args, "--once") {
+            let res = reel.engine.watch_once(repo, tid, actor)?
+            if as_json {
+                return "${std.json.encode(res)}\n"
+            }
+            return "Watched $repo: scanned=${res.scanned}, changed=${res.changed}, frames_recorded=${res.frames_recorded}, latest_frame=#${res.latest_frame}\n"
+        }
+        reel.engine.watch_loop(repo, tid, actor, interval_ms)?
+        return ""
+    }
+
+    if cmd == "restore" {
+        let fid = flag_u64(args, "--frame", 0)
+        if fid == 0 {
+            fail reel.model.ReelError.InvalidArg { msg: "restore requires --frame N" }
+        }
+        let inc = has_flag(args, "--include-dropped")
+        let res = reel.engine.restore(repo, fid, inc)?
+        if as_json {
+            return "${std.json.encode(res)}\n"
+        }
+        return "Restored ${res.files_written} files to disk from frame #${res.restored_frame}\n"
+    }
+
+    if cmd == "mcp" {
+        reel.mcp.serve_stdio(repo) catch {
+            e => fail reel.model.ReelError.Io { msg: std.text.show(e) }
+        }
+        return ""
+    }
+
+    fail reel.model.ReelError.InvalidArg { msg: "unknown command '$cmd' (run `reel --help`)" }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let res = try dispatch(args.view_of())
+        match res {
+            .Ok(out) => {
+                if out.len() > 0 {
+                    let _ = try write_stdout(out)
+                }
+                0
+            },
+            .Err(e) => {
+                std.sys.Stdio.eprintln("reel error: ${e.message()}")
+                1
+            },
+        }
+    }
+}

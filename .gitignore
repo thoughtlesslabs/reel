@@ -1,0 +1,13 @@
+.blood/
+.reel/
+bin/
+video/reel_video_bin
+video/soundtrack.wav
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+/reel
