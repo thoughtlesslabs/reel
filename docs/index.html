@@ -1,2219 +1,1540 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Reel — Causal Flight Recorder &amp; Multi-Agent NLE Timeline for Git</title>
-  <meta name="description" content="Scrub AI agents like a video editor. Ship clean Git commits. Reel is a Causal Flight Recorder &amp; Multi-Agent NLE Timeline layered on top of Git, built natively in Blood." />
-  <meta name="theme-color" content="#090B10" />
-
-  <!-- OpenGraph -->
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Reel: a set-and-forget flight recorder for AI agents</title>
+  <meta name="description" content="Set-and-forget flight recorder and multi-agent NLE timeline layered on top of Git. Scrub any edit at 14,447 FPS, bisect regressions in microseconds, and compile clean commits to Git. Built in Blood." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://thoughtlesslabs.github.io/reel/" />
-  <meta property="og:title" content="Reel — Scrub AI agents like a video editor. Ship clean Git commits." />
-  <meta property="og:description" content="Causal Flight Recorder &amp; Multi-Agent NLE Timeline layered on top of Git. Built natively in Blood with O(1) bisect, non-destructive Cut Layers, and native single-binary MCP." />
+  <meta property="og:title" content="Reel: a set-and-forget flight recorder for AI agents" />
+  <meta property="og:description" content="Scrub AI agents at 14,447 FPS. Rewind a wrecked repo in one command. 8,016x faster than Git. Built natively in Blood." />
   <meta property="og:image" content="https://thoughtlesslabs.github.io/reel/assets/reel-poster.png" />
-
-  <!-- Twitter Card -->
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="Reel — Causal Flight Recorder &amp; Multi-Agent NLE Timeline" />
-  <meta name="twitter:description" content="Scrub AI agents like a video editor. Fork parallel tracks, bisect regressions in O(1), drop dead ends non-destructively, and export clean Git commits." />
+  <meta name="twitter:title" content="Reel: a set-and-forget flight recorder for AI agents" />
+  <meta name="twitter:description" content="Scrub AI agents at 14,447 FPS. Rewind a wrecked repo in one command. 8,016x faster than Git. Built natively in Blood." />
   <meta name="twitter:image" content="https://thoughtlesslabs.github.io/reel/assets/reel-poster.png" />
-
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23090B10'/%3E%3Crect x='2' y='2' width='28' height='28' rx='5.5' fill='none' stroke='%23FF3B5C' stroke-width='2'/%3E%3Crect x='6' y='8' width='9' height='4' rx='1' fill='%2338BDF8'/%3E%3Crect x='6' y='14' width='14' height='4' rx='1' fill='%23FF3B5C'/%3E%3Crect x='11' y='20' width='15' height='4' rx='1' fill='%2310B981'/%3E%3Crect x='16' y='5' width='2' height='22' fill='%23F8FAFC'/%3E%3C/svg%3E" />
-
   <style>
     :root {
-      --bg: #090B10;
-      --bg-elev: #111520;
-      --bg-recess: #0C0F17;
-      --bg-hover: #171D2B;
-      --border: rgba(255, 255, 255, 0.08);
-      --border-strong: rgba(255, 255, 255, 0.16);
-      --text: #F1F5F9;
-      --text-muted: #94A3B8;
-      --text-dim: #64748B;
-      --crimson: #FF3B5C;
-      --crimson-soft: rgba(255, 59, 92, 0.14);
-      --cyan: #38BDF8;
-      --cyan-soft: rgba(56, 189, 248, 0.14);
-      --amber: #F59E0B;
-      --amber-soft: rgba(245, 158, 11, 0.14);
-      --emerald: #10B981;
-      --emerald-soft: rgba(16, 185, 129, 0.14);
-      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
-      --font-mono: ui-monospace, "SFMono-Regular", "JetBrains Mono", "Fira Code", Menlo, Consolas, monospace;
-      --radius: 10px;
-      --radius-sm: 6px;
-      --max-w: 1140px;
-      --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 18px 40px -24px rgba(0, 0, 0, 0.85);
+      --bs-ground: #0a0a0a;
+      --bs-surface: #131211;
+      --bs-surface-2: #181715;
+      --bs-border: #343230;
+      --bs-border-hi: #5a5650;
+      --bs-rule: #22201e;
+      --bs-red: #dc1f3a;
+      --bs-red-hi: #ff4258;
+      --bs-ink: #f2f2f2;
+      --bs-code: #e3e1dd;
+      --bs-ink-2: #a2a2a2;
+      --bs-ink-3: #686868;
+      --bs-pass: #34d399;
+      --bs-warn: #f59e0b;
+      --bs-text: "JetBrains Mono", "Berkeley Mono", "Iosevka", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --bs-display: "Arial Narrow", "Helvetica Neue", "Impact", system-ui, -apple-system, sans-serif;
+      --bs-fs: clamp(14.5px, 14px + 0.12vw, 15.5px);
+      --bs-lh: 1.65;
+      --bs-gutter: clamp(18px, 4vw, 48px);
+      --bs-page: 1120px;
+      --bs-rail: clamp(200px, 24vw, 250px);
+      --bs-col-gap: clamp(28px, 4.5vw, 60px);
+      --bs-band: clamp(64px, 7.5vw, 112px);
     }
 
-    *, *::before, *::after {
-      box-sizing: border-box;
-    }
-
-    html {
-      scroll-behavior: smooth;
-      background: var(--bg);
-      color: var(--text);
-      font-family: var(--font-sans);
-      -webkit-font-smoothing: antialiased;
-      text-rendering: optimizeLegibility;
-    }
-
+    *, *::before, *::after { box-sizing: border-box; }
+    html { scroll-behavior: smooth; background: var(--bs-ground); color: var(--bs-ink); }
     body {
       margin: 0;
-      min-height: 100vh;
-      background:
-        radial-gradient(900px 420px at 50% -80px, rgba(255, 59, 92, 0.09), transparent 70%),
-        var(--bg);
-      line-height: 1.6;
+      background: var(--bs-ground);
+      color: var(--bs-ink);
+      font-family: var(--bs-text);
+      font-size: var(--bs-fs);
+      line-height: var(--bs-lh);
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+      overflow-x: clip;
     }
 
     a {
-      color: inherit;
-      text-decoration: none;
+      color: var(--bs-ink);
+      text-decoration: underline;
+      text-decoration-color: #555;
+      text-decoration-thickness: 1px;
+      text-underline-offset: 0.28em;
+      transition: color 0.14s, text-decoration-color 0.14s;
     }
-
+    a:hover { color: #fff; text-decoration-color: var(--bs-red); }
     button {
       font: inherit;
       color: inherit;
+      background: none;
+      border: 0;
+      padding: 0;
       cursor: pointer;
     }
-
-    code, pre, .mono {
-      font-family: var(--font-mono);
+    button:focus-visible, a:focus-visible, input:focus-visible {
+      outline: 2px solid #fff;
+      outline-offset: 4px;
     }
 
-    .tabular {
+    .sheet {
+      max-width: calc(var(--bs-page) + 2 * var(--bs-gutter));
+      margin: 0 auto;
+      padding: 0 var(--bs-gutter);
+    }
+
+    /* Top bar — minimal, blood-lang.org quiet header */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+      padding: 22px 0;
+      border-bottom: 1px solid var(--bs-rule);
+      font-size: 13.5px;
+    }
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+    }
+    .topbar-mark {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      text-decoration: none;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: #fff;
+    }
+    .topbar-nav {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      color: var(--bs-ink-2);
+    }
+    .topbar-nav a {
+      color: var(--bs-ink-2);
+      text-decoration: none;
+    }
+    .topbar-nav a:hover {
+      color: #fff;
+      text-decoration: underline;
+      text-decoration-color: var(--bs-red);
+      text-underline-offset: 0.32em;
+    }
+    .topbar-ver {
+      color: var(--bs-ink-3);
       font-variant-numeric: tabular-nums;
     }
 
-    .container {
-      width: 100%;
-      max-width: var(--max-w);
-      margin: 0 auto;
-      padding: 0 24px;
-    }
-
-    /* Navigation */
-    .nav {
-      position: sticky;
-      top: 0;
-      z-index: 50;
-      background: rgba(9, 11, 16, 0.84);
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
-      border-bottom: 1px solid var(--border);
-    }
-
-    .nav-inner {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      height: 60px;
-      gap: 20px;
-    }
-
-    .brand {
-      display: inline-flex;
-      align-items: center;
-      gap: 10px;
+    /* Signature Blood Rubber-Stamp Highlight */
+    .stamp {
+      position: relative;
+      display: inline-block;
+      isolation: isolate;
+      color: #090909;
       font-weight: 700;
-      font-size: 15px;
-      letter-spacing: -0.02em;
-    }
-
-    .brand-tag {
-      font-family: var(--font-mono);
-      font-size: 11px;
-      font-weight: 500;
-      color: var(--text-dim);
-      padding: 2px 6px;
-      border-radius: 4px;
-      background: rgba(255, 255, 255, 0.04);
-      border: 1px solid var(--border);
-    }
-
-    .nav-links {
-      display: flex;
-      align-items: center;
-      gap: 22px;
-      font-size: 13.5px;
-      color: var(--text-muted);
-    }
-
-    .nav-links a:hover {
-      color: var(--text);
-    }
-
-    .nav-actions {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-    }
-
-    .btn {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 8px;
-      height: 36px;
-      padding: 0 14px;
-      border-radius: var(--radius-sm);
-      border: 1px solid var(--border-strong);
-      background: var(--bg-elev);
-      font-size: 13px;
-      font-weight: 500;
-      color: var(--text);
-      transition: background 140ms ease, border-color 140ms ease, transform 140ms ease;
-    }
-
-    .btn:hover {
-      background: var(--bg-hover);
-      border-color: rgba(255, 255, 255, 0.26);
-    }
-
-    .btn-primary {
-      background: var(--crimson);
-      border-color: var(--crimson);
-      color: #FFFFFF;
-      font-weight: 600;
-    }
-
-    .btn-primary:hover {
-      background: #E82F50;
-      border-color: #E82F50;
-    }
-
-    .btn-ghost {
-      background: transparent;
-      border-color: transparent;
-      color: var(--text-muted);
-    }
-
-    .btn-ghost:hover {
-      background: rgba(255, 255, 255, 0.05);
-      border-color: var(--border);
-      color: var(--text);
-    }
-
-    /* Sections */
-    section {
-      padding: 72px 0;
-      border-bottom: 1px solid var(--border);
-    }
-
-    section:last-of-type {
-      border-bottom: none;
-    }
-
-    .section-eyebrow {
-      font-family: var(--font-mono);
-      font-size: 11.5px;
+      padding: 0 0.36ch;
+      margin: 0 0.08ch;
       text-transform: uppercase;
-      letter-spacing: 0.12em;
-      color: var(--crimson);
-      margin: 0 0 10px;
+      letter-spacing: 0.02em;
+      line-height: 1.35;
     }
-
-    .section-title {
-      margin: 0 0 12px;
-      font-size: clamp(26px, 3.4vw, 36px);
-      font-weight: 700;
-      letter-spacing: -0.03em;
-      line-height: 1.15;
+    .stamp::before {
+      content: "";
+      position: absolute;
+      inset: 0.04em -0.18ch;
+      background: var(--bs-red);
+      z-index: -1;
+      border-radius: 2px;
+      filter: url(#bs-stamp-ink);
+      pointer-events: none;
     }
-
-    .section-lead {
-      margin: 0;
-      max-width: 680px;
-      font-size: 16px;
-      color: var(--text-muted);
-      line-height: 1.65;
-    }
-
-    .section-head {
-      margin-bottom: 34px;
-    }
+    .stamp.s2::before { filter: url(#bs-stamp-ink-2); }
+    .stamp.s3::before { filter: url(#bs-stamp-ink-3); }
 
     /* Hero */
     .hero {
-      padding: 68px 0 76px;
+      padding: clamp(56px, 8vw, 108px) 0 clamp(48px, 6vw, 84px);
+      border-bottom: 1px solid var(--bs-rule);
     }
-
-    .hero-copy {
-      max-width: 820px;
-      margin: 0 auto 40px;
-      text-align: center;
-    }
-
-    .hero-kicker {
-      font-family: var(--font-mono);
-      font-size: 12px;
-      letter-spacing: 0.06em;
-      color: var(--text-muted);
-      margin-bottom: 18px;
-    }
-
-    .hero-kicker strong {
-      color: var(--crimson);
-      font-weight: 600;
-    }
-
-    .hero h1 {
-      margin: 0 0 18px;
-      font-size: clamp(36px, 5.4vw, 58px);
-      font-weight: 750;
-      letter-spacing: -0.038em;
-      line-height: 1.07;
-      color: #FFFFFF;
-    }
-
-    .hero-sub {
-      margin: 0 auto 30px;
-      max-width: 660px;
-      font-size: 17px;
-      color: var(--text-muted);
-      line-height: 1.6;
-    }
-
-    /* Install / Agent Prompt Switcher */
-    .install-box {
-      max-width: 720px;
-      margin: 0 auto 22px;
-      background: var(--bg-elev);
-      border: 1px solid var(--border-strong);
-      border-radius: var(--radius);
-      overflow: hidden;
-      box-shadow: var(--shadow-card);
-      text-align: left;
-    }
-
-    .install-bar {
+    .hero-lockup {
       display: flex;
       align-items: center;
-      justify-content: space-between;
-      padding: 8px 12px;
-      background: var(--bg-recess);
-      border-bottom: 1px solid var(--border);
-      gap: 12px;
+      gap: clamp(16px, 2.6vw, 28px);
+      margin-bottom: 28px;
     }
-
-    .seg-group {
-      display: inline-flex;
-      background: rgba(255, 255, 255, 0.03);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-sm);
-      padding: 2px;
-      gap: 2px;
-    }
-
-    .seg-btn {
-      border: none;
-      background: transparent;
-      color: var(--text-muted);
-      font-size: 12px;
-      font-weight: 500;
-      padding: 5px 10px;
-      border-radius: 4px;
-      transition: background 120ms ease, color 120ms ease;
-    }
-
-    .seg-btn.active {
-      background: var(--bg-hover);
-      color: #FFFFFF;
-    }
-
-    .install-hint {
-      font-family: var(--font-mono);
-      font-size: 11px;
-      color: var(--text-dim);
-    }
-
-    .install-cmd-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding: 14px 16px;
-    }
-
-    .install-cmd {
-      font-family: var(--font-mono);
-      font-size: 13.5px;
-      color: #F8FAFC;
-      white-space: nowrap;
-      overflow-x: auto;
-      scrollbar-width: none;
-    }
-
-    .install-cmd::-webkit-scrollbar {
-      display: none;
-    }
-
-    .install-prefix {
-      color: var(--crimson);
-      margin-right: 8px;
+    .hero-wordmark {
+      margin: 0;
+      font-family: var(--bs-display);
+      font-size: clamp(64px, 11vw, 124px);
+      font-weight: 900;
+      line-height: 0.86;
+      letter-spacing: -0.02em;
+      color: var(--bs-red);
+      text-transform: uppercase;
+      filter: url(#bs-stamp-ink-soft);
       user-select: none;
     }
-
-    .copy-btn {
-      flex-shrink: 0;
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      height: 30px;
-      padding: 0 11px;
-      border-radius: 5px;
-      border: 1px solid var(--border-strong);
-      background: rgba(255, 255, 255, 0.04);
-      font-family: var(--font-mono);
-      font-size: 11.5px;
-      color: var(--text);
-      transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+    .hero-lead {
+      max-width: 68ch;
+      font-size: clamp(16px, 1.5vw, 19px);
+      line-height: 1.85;
+      color: var(--bs-code);
+      margin: 0 0 20px;
     }
-
-    .copy-btn:hover {
-      background: rgba(255, 255, 255, 0.09);
+    .hero-note {
+      margin: 0 0 32px;
+      max-width: 68ch;
+      color: var(--bs-ink-2);
+      font-size: 14px;
     }
+    .hero-note strong { color: var(--bs-red-hi); font-weight: 500; }
 
-    .copy-btn.copied {
-      border-color: var(--emerald);
-      color: var(--emerald);
-      background: var(--emerald-soft);
-    }
-
-    .hero-ctas {
+    /* Underlined editorial tab bar (blood-lang.org .bs-chart-tabs) */
+    .tabs {
       display: flex;
-      align-items: center;
-      justify-content: center;
       flex-wrap: wrap;
-      gap: 12px;
-    }
-
-    /* Launch Video Theater */
-    .theater {
-      margin-top: 44px;
-      background: var(--bg-elev);
-      border: 1px solid var(--border-strong);
-      border-radius: 12px;
-      overflow: hidden;
-      box-shadow: 0 28px 64px -28px rgba(0, 0, 0, 0.95);
-    }
-
-    .theater-chrome {
-      display: flex;
       align-items: center;
-      justify-content: space-between;
-      padding: 10px 16px;
-      background: var(--bg-recess);
-      border-bottom: 1px solid var(--border);
-      font-family: var(--font-mono);
-      font-size: 11.5px;
-      color: var(--text-muted);
-      gap: 12px;
-      flex-wrap: wrap;
+      gap: 1.5em;
+      margin-bottom: 14px;
+      font-size: 14px;
+    }
+    .tab {
+      color: var(--bs-ink-3);
+      padding-bottom: 3px;
+      border-bottom: 1.5px solid transparent;
+      transition: color 0.14s, border-color 0.14s;
+    }
+    .tab:hover { color: var(--bs-ink-2); }
+    .tab[aria-selected="true"] {
+      color: #fff;
+      border-bottom-color: var(--bs-red);
     }
 
-    .theater-title {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      color: var(--text);
-    }
-
-    .rec-dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: var(--crimson);
-      display: inline-block;
-    }
-
-    .video-stage {
+    /* Square flat hairline command box (exact blood-lang.org .start-command) */
+    .cmd-box {
       position: relative;
-      background: #05070B;
-      aspect-ratio: 16 / 9;
-      width: 100%;
-    }
-
-    .video-stage video {
       display: block;
       width: 100%;
-      height: 100%;
-      object-fit: cover;
-      background: #05070B;
+      max-width: 82ch;
+      text-align: left;
+      padding: 1.15em 1.4em;
+      border: 1px solid var(--bs-border);
+      background: var(--bs-surface);
+      color: var(--bs-code);
+      transition: border-color 0.15s;
     }
-
-    .video-overlay {
+    .cmd-box:hover { border-color: var(--bs-border-hi); }
+    .cmd-lines {
+      display: block;
+      padding-right: 7.5ch;
+      overflow-wrap: anywhere;
+    }
+    .cmd-line {
+      display: block;
+      padding-left: 2ch;
+      text-indent: -2ch;
+    }
+    .cmd-url { color: var(--bs-red-hi); }
+    .cmd-dim { color: var(--bs-ink-3); }
+    .cmd-copy {
       position: absolute;
-      inset: 0;
+      right: 1.4em;
+      bottom: 1.15em;
+      color: var(--bs-ink-2);
+      transition: color 0.14s;
+    }
+    .cmd-box:hover .cmd-copy { color: #fff; }
+
+    /* Hero action row — exact blood-lang.org .star-link square hairline box */
+    .hero-actions {
       display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 14px;
-      background: linear-gradient(180deg, rgba(9, 11, 16, 0.12) 0%, rgba(9, 11, 16, 0.56) 100%);
-      border: none;
-      width: 100%;
-      transition: opacity 200ms ease, background 200ms ease;
-    }
-
-    .video-overlay:hover {
-      background: linear-gradient(180deg, rgba(9, 11, 16, 0.08) 0%, rgba(9, 11, 16, 0.42) 100%);
-    }
-
-    .video-overlay.hidden {
-      opacity: 0;
-      pointer-events: none;
-    }
-
-    .play-ring {
-      width: 72px;
-      height: 72px;
-      border-radius: 50%;
-      background: rgba(255, 59, 92, 0.94);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      box-shadow: 0 12px 32px rgba(255, 59, 92, 0.38);
-      transition: transform 150ms ease;
-    }
-
-    .video-overlay:hover .play-ring {
-      transform: scale(1.06);
-    }
-
-    .overlay-caption {
-      font-family: var(--font-mono);
-      font-size: 12.5px;
-      color: #F8FAFC;
-      background: rgba(9, 11, 16, 0.78);
-      padding: 6px 12px;
-      border-radius: 999px;
-      border: 1px solid rgba(255, 255, 255, 0.14);
-    }
-
-    .theater-footer {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 12px 16px;
-      background: var(--bg-recess);
-      border-top: 1px solid var(--border);
-      font-size: 12.5px;
-      color: var(--text-muted);
-      gap: 12px;
       flex-wrap: wrap;
+      align-items: center;
+      gap: 14px 24px;
+      margin-top: 20px;
+      font-size: 14px;
     }
-
-    .download-link {
+    .star-link {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
-      font-family: var(--font-mono);
-      font-size: 12px;
-      color: var(--cyan);
+      min-height: 44px;
+      padding: 0 1.1em 0 0.95em;
+      gap: 0.7em;
+      border: 1px solid var(--bs-border);
+      background: var(--bs-surface);
+      color: #eee;
+      text-decoration: none;
+      transition: border-color 0.15s, color 0.15s;
     }
-
-    .download-link:hover {
-      text-decoration: underline;
+    .star-link:hover { border-color: var(--bs-border-hi); color: #fff; text-decoration: none; }
+    .star-count {
+      align-self: stretch;
+      display: inline-flex;
+      align-items: center;
+      margin-left: 0.25em;
+      padding-left: 1em;
+      border-left: 1px solid var(--bs-border);
+      color: var(--bs-ink-2);
+      font-variant-numeric: tabular-nums;
     }
+    .hero-link-red {
+      color: var(--bs-red-hi);
+      text-decoration: none;
+    }
+    .hero-link-red:hover { color: #fff; text-decoration: underline; text-decoration-color: var(--bs-red); }
 
-    /* Benchmarks */
-    .kpi-grid {
+    /* 2-Column Editorial Rail Band (the core blood-lang.org layout) */
+    .band {
+      padding: var(--bs-band) 0;
+      border-bottom: 1px solid var(--bs-rule);
       display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 16px;
-      margin-bottom: 24px;
+      grid-template-columns: var(--bs-rail) minmax(0, 1fr);
+      column-gap: var(--bs-col-gap);
+      row-gap: 24px;
+      align-items: start;
     }
-
-    .kpi-card {
-      background: var(--bg-elev);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 20px;
-      box-shadow: var(--shadow-card);
+    .rail {
+      position: sticky;
+      top: 28px;
     }
-
-    .kpi-label {
-      font-family: var(--font-mono);
-      font-size: 11px;
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-      color: var(--text-dim);
-      margin-bottom: 10px;
-    }
-
-    .kpi-value {
-      font-family: var(--font-mono);
-      font-size: clamp(24px, 2.6vw, 32px);
-      font-weight: 700;
-      letter-spacing: -0.03em;
-      color: #FFFFFF;
-      line-height: 1.1;
-      margin-bottom: 8px;
-    }
-
-    .kpi-value.accent-crimson { color: var(--crimson); }
-    .kpi-value.accent-cyan { color: var(--cyan); }
-    .kpi-value.accent-emerald { color: var(--emerald); }
-    .kpi-value.accent-amber { color: var(--amber); }
-
-    .kpi-detail {
-      font-size: 13px;
-      color: var(--text-muted);
-      line-height: 1.45;
-    }
-
-    .bench-split {
-      display: grid;
-      grid-template-columns: 1.35fr 1fr;
-      gap: 18px;
-      margin-bottom: 18px;
-    }
-
-    .panel {
-      background: var(--bg-elev);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 22px;
-      box-shadow: var(--shadow-card);
-    }
-
-    .panel-title {
-      font-size: 14px;
+    .rail h2 {
+      margin: 0 0 12px;
+      font-size: 18px;
       font-weight: 600;
-      margin: 0 0 16px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
+      letter-spacing: 0.02em;
+      color: var(--bs-ink);
+      text-transform: lowercase;
     }
-
-    .panel-sub {
-      font-family: var(--font-mono);
-      font-size: 11px;
-      color: var(--text-dim);
-      font-weight: 400;
+    .rail p {
+      margin: 0 0 12px;
+      font-size: 13.5px;
+      color: var(--bs-ink-2);
+      line-height: 1.65;
     }
-
-    .bar-group {
-      margin-bottom: 18px;
-    }
-
-    .bar-group:last-child {
-      margin-bottom: 0;
-    }
-
-    .bar-heading {
+    .rail .rail-kicker {
+      color: var(--bs-red-hi);
       font-size: 12.5px;
-      color: var(--text-muted);
       margin-bottom: 8px;
-      display: flex;
-      justify-content: space-between;
     }
+    .body { min-width: 0; }
 
-    .bar-row {
+    /* Why use it — blunt before/after specimens */
+    .why-grid {
       display: grid;
-      grid-template-columns: 112px 1fr 84px;
-      align-items: center;
-      gap: 10px;
-      margin-bottom: 7px;
-      font-family: var(--font-mono);
-      font-size: 12px;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+      margin-top: 16px;
     }
+    .panel {
+      border: 1px solid var(--bs-border);
+      background: var(--bs-surface);
+      padding: 18px 20px;
+    }
+    .panel-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 10px;
+      margin-bottom: 12px;
+      border-bottom: 1px solid var(--bs-rule);
+      font-size: 13px;
+      color: var(--bs-ink-2);
+    }
+    .panel-head strong { color: #fff; font-weight: 600; }
+    .panel-head .bad { color: var(--bs-red-hi); }
+    .panel-head .good { color: var(--bs-pass); }
+    .panel pre {
+      margin: 0;
+      font: inherit;
+      font-size: 13px;
+      line-height: 1.6;
+      color: var(--bs-code);
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .why-summary {
+      margin: 0 0 16px;
+      color: var(--bs-code);
+      font-size: 15px;
+      max-width: 66ch;
+    }
+    .why-verdict {
+      margin-top: 14px;
+      padding-left: 1.4ch;
+      border-left: 2px solid var(--bs-red);
+      color: var(--bs-ink-2);
+      font-size: 13.5px;
+    }
+    .why-verdict strong { color: #fff; }
 
+    /* Benchmark rows — faithful to blood-lang.org horizontal bar charts */
+    .bench-headline {
+      margin: 0 0 24px;
+      font-size: clamp(16px, 1.4vw, 18px);
+      color: var(--bs-code);
+      max-width: 64ch;
+    }
+    .bench-table {
+      display: grid;
+      gap: 22px;
+    }
+    .bench-row {
+      display: grid;
+      gap: 8px;
+      padding-bottom: 18px;
+      border-bottom: 1px solid var(--bs-rule);
+    }
+    .bench-row:last-child { border-bottom: 0; padding-bottom: 0; }
+    .bench-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px 18px;
+    }
+    .bench-label { color: #fff; font-size: 14.5px; }
+    .bench-gain {
+      color: var(--bs-red-hi);
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      font-size: 14.5px;
+    }
+    .bench-bars { display: grid; gap: 6px; }
+    .bar-line {
+      display: grid;
+      grid-template-columns: 10ch minmax(0, 1fr) 17ch;
+      align-items: center;
+      gap: 12px;
+      font-size: 13px;
+      font-variant-numeric: tabular-nums;
+    }
+    .bar-who { color: var(--bs-ink-2); }
     .bar-track {
       height: 10px;
-      border-radius: 999px;
-      background: rgba(255, 255, 255, 0.05);
+      background: #1a1917;
+      border: 1px solid #262422;
+      position: relative;
       overflow: hidden;
     }
-
     .bar-fill {
       height: 100%;
-      border-radius: 999px;
+      background: var(--bs-red);
     }
+    .bar-fill.base { background: #4a4744; }
+    .bar-val { text-align: right; color: var(--bs-code); }
+    .bar-val.dim { color: var(--bs-ink-3); }
 
-    .bar-fill.reel { background: var(--crimson); }
-    .bar-fill.reel-cyan { background: var(--cyan); }
-    .bar-fill.git { background: #475569; }
-
-    .bar-val {
-      text-align: right;
-      color: var(--text);
+    .bench-stats {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 1px;
+      background: var(--bs-border);
+      border: 1px solid var(--bs-border);
+      margin-top: 24px;
     }
+    .bstat {
+      background: var(--bs-surface);
+      padding: 14px 16px;
+    }
+    .bstat-k { font-size: 12px; color: var(--bs-ink-3); margin-bottom: 4px; }
+    .bstat-v { font-size: 20px; font-weight: 700; color: #fff; font-variant-numeric: tabular-nums; }
+    .bstat-v.red { color: var(--bs-red-hi); }
+    .bstat-s { font-size: 12px; color: var(--bs-ink-2); margin-top: 4px; }
 
-    .math-list {
-      list-style: none;
-      margin: 0;
-      padding: 0;
+    /* Video theater — square hairline editorial frame */
+    .film-frame {
+      border: 1px solid var(--bs-border);
+      background: var(--bs-surface);
+    }
+    .film-bar {
       display: flex;
-      flex-direction: column;
-      gap: 12px;
-    }
-
-    .math-list li {
-      padding: 12px 14px;
-      border-radius: var(--radius-sm);
-      background: var(--bg-recess);
-      border: 1px solid var(--border);
-      font-size: 13px;
-      color: var(--text-muted);
-    }
-
-    .math-list strong {
-      display: block;
-      font-family: var(--font-mono);
-      font-size: 12px;
-      color: var(--text);
-      margin-bottom: 3px;
-    }
-
-    .repro-bar {
-      display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 14px;
-      padding: 12px 16px;
-      background: var(--bg-recess);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-sm);
-      font-family: var(--font-mono);
-      font-size: 12.5px;
-      flex-wrap: wrap;
-    }
-
-    /* Interactive NLE Timeline Playground */
-    .nle-shell {
-      background: var(--bg-elev);
-      border: 1px solid var(--border-strong);
-      border-radius: 12px;
-      overflow: hidden;
-      box-shadow: 0 24px 56px -28px rgba(0, 0, 0, 0.92);
-    }
-
-    .nle-toolbar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 12px;
-      padding: 12px 16px;
-      background: var(--bg-recess);
-      border-bottom: 1px solid var(--border);
-    }
-
-    .nle-controls-left,
-    .nle-controls-right {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
       gap: 10px;
-    }
-
-    .nle-btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      height: 32px;
-      padding: 0 12px;
-      border-radius: 5px;
-      border: 1px solid var(--border-strong);
-      background: var(--bg-elev);
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--bs-border);
       font-size: 12.5px;
-      font-weight: 500;
-      color: var(--text);
-      transition: background 120ms ease, border-color 120ms ease;
+      color: var(--bs-ink-2);
     }
-
-    .nle-btn:hover {
-      background: var(--bg-hover);
+    .rec-dot {
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      background: var(--bs-red);
+      margin-right: 8px;
+      vertical-align: middle;
     }
-
-    .nle-btn.active-play {
-      background: var(--crimson);
-      border-color: var(--crimson);
-      color: #FFFFFF;
+    .film-stage {
+      position: relative;
+      background: #000;
+      aspect-ratio: 16 / 9;
     }
-
-    .nle-btn.bisect-btn {
-      border-color: rgba(245, 158, 11, 0.45);
-      background: rgba(245, 158, 11, 0.1);
-      color: #FCD34D;
+    .film-stage video {
+      width: 100%;
+      height: 100%;
+      display: block;
+      object-fit: cover;
     }
-
-    .nle-btn.bisect-btn:hover {
-      background: rgba(245, 158, 11, 0.18);
+    .film-overlay {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      background: rgba(10, 10, 10, 0.32);
+      transition: background 0.16s, opacity 0.2s;
     }
-
-    .toggle-pill {
-      display: inline-flex;
+    .film-overlay:hover { background: rgba(10, 10, 10, 0.14); }
+    .film-overlay.hidden { opacity: 0; pointer-events: none; }
+    .film-play {
+      padding: 12px 22px;
+      background: var(--bs-red);
+      color: #090909;
+      font-weight: 700;
+      font-size: 14px;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      border: 1px solid #090909;
+    }
+    .film-foot {
+      display: flex;
+      flex-wrap: wrap;
       align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 14px;
+      border-top: 1px solid var(--bs-border);
+      font-size: 12.5px;
+      color: var(--bs-ink-2);
+    }
+    .film-links { display: flex; gap: 18px; flex-wrap: wrap; }
+
+    /* Interactive NLE Scrubber — stripped-down blood-lang.org precision */
+    .nle {
+      border: 1px solid var(--bs-border);
+      background: var(--bs-surface);
+    }
+    .nle-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--bs-border);
+      font-size: 13px;
+    }
+    .nle-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .btn-sq {
+      padding: 5px 11px;
+      border: 1px solid var(--bs-border);
+      background: var(--bs-ground);
+      color: var(--bs-code);
+      font-size: 12.5px;
+      transition: border-color 0.14s, color 0.14s, background 0.14s;
+    }
+    .btn-sq:hover { border-color: var(--bs-border-hi); color: #fff; }
+    .btn-sq.primary {
+      background: var(--bs-red);
+      border-color: var(--bs-red);
+      color: #090909;
+      font-weight: 700;
+    }
+    .btn-sq.primary:hover { background: var(--bs-red-hi); border-color: var(--bs-red-hi); color: #090909; }
+    .btn-sq.active { border-color: var(--bs-red); color: #fff; }
+
+    .nle-scrub-row {
+      padding: 12px 14px 10px;
+      border-bottom: 1px solid var(--bs-rule);
+      display: grid;
       gap: 8px;
-      height: 32px;
-      padding: 0 11px;
-      border-radius: 5px;
-      border: 1px solid var(--border-strong);
-      background: var(--bg-elev);
-      font-size: 12px;
-      color: var(--text-muted);
-      user-select: none;
+    }
+    .nle-status {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12.5px;
+      font-variant-numeric: tabular-nums;
+    }
+    .nle-range {
+      width: 100%;
+      accent-color: var(--bs-red);
+      cursor: pointer;
     }
 
-    .toggle-pill input {
-      accent-color: var(--crimson);
-      margin: 0;
-    }
-
-    .toggle-pill.active {
-      border-color: rgba(255, 59, 92, 0.5);
-      color: #FFFFFF;
-      background: rgba(255, 59, 92, 0.1);
-    }
-
-    .nle-timecode {
-      font-family: var(--font-mono);
-      font-size: 12px;
-      color: var(--cyan);
-      padding: 4px 9px;
-      border-radius: 4px;
-      background: rgba(56, 189, 248, 0.08);
-      border: 1px solid rgba(56, 189, 248, 0.22);
-    }
-
-    .nle-canvas {
-      padding: 16px;
-      background: #0A0D14;
+    .tracks {
+      position: relative;
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--bs-border);
+      display: grid;
+      gap: 8px;
       overflow-x: auto;
     }
-
-    .nle-scrubber-row {
-      display: grid;
-      grid-template-columns: 152px 1fr;
-      gap: 12px;
-      align-items: center;
-      margin-bottom: 12px;
-    }
-
-    .scrubber-label {
-      font-family: var(--font-mono);
-      font-size: 11px;
-      color: var(--text-dim);
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-    }
-
-    .scrubber-wrap {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-
-    .scrubber-ruler {
-      display: flex;
-      justify-content: space-between;
-      font-family: var(--font-mono);
-      font-size: 10.5px;
-      color: var(--text-dim);
-      padding: 0 2px;
-    }
-
-    #nle-scrubber {
-      width: 100%;
-      accent-color: var(--crimson);
-      cursor: pointer;
-      margin: 0;
-    }
-
-    .tracks-viewport {
-      position: relative;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      min-width: 680px;
-    }
-
     .track-row {
       display: grid;
-      grid-template-columns: 152px 1fr;
-      gap: 12px;
-      align-items: stretch;
-    }
-
-    .track-meta {
-      background: var(--bg-elev);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-sm);
-      padding: 10px 12px;
-      display: flex;
-      flex-direction: column;
-      justify-content: center;
-    }
-
-    .track-name {
-      font-family: var(--font-mono);
-      font-size: 12px;
-      font-weight: 600;
-      display: flex;
+      grid-template-columns: 145px minmax(420px, 1fr);
       align-items: center;
-      gap: 7px;
+      gap: 12px;
+      font-size: 12.5px;
     }
-
-    .track-dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 2px;
-      flex-shrink: 0;
-    }
-
-    .track-sub {
-      font-size: 11px;
-      color: var(--text-dim);
-      margin-top: 2px;
-    }
-
+    .track-name { color: var(--bs-ink-2); white-space: nowrap; }
+    .track-name.on { color: #fff; font-weight: 700; }
     .track-lane {
       position: relative;
-      height: 54px;
-      background: rgba(255, 255, 255, 0.02);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-sm);
-      overflow: hidden;
+      height: 28px;
+      background: var(--bs-ground);
+      border: 1px solid var(--bs-rule);
+      cursor: pointer;
     }
-
-    .playhead-line {
+    .clip {
+      position: absolute;
+      top: 4px;
+      bottom: 4px;
+      display: flex;
+      align-items: center;
+      padding: 0 6px;
+      font-size: 11.5px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      border: 1px solid #3a3734;
+      background: #1c1a18;
+      color: var(--bs-code);
+      pointer-events: none;
+    }
+    .clip.main { border-color: #4b5563; }
+    .clip.alpha { border-color: #78551f; color: #f7c97e; }
+    .clip.beta { border-color: #1d634a; color: #7ae2b8; }
+    .clip.dropped {
+      border-style: dashed;
+      border-color: var(--bs-red);
+      color: var(--bs-red-hi);
+      background: repeating-linear-gradient(
+        -45deg,
+        #131211,
+        #131211 5px,
+        rgba(220, 31, 58, 0.14) 5px,
+        rgba(220, 31, 58, 0.14) 10px
+      );
+    }
+    .clip.hidden-cut { opacity: 0.22; }
+    .vdot {
+      position: absolute;
+      top: 50%;
+      width: 9px;
+      height: 9px;
+      transform: translate(-50%, -50%);
+      border: 1px solid #090909;
+      z-index: 3;
+      cursor: pointer;
+    }
+    .vdot.pass { background: var(--bs-pass); }
+    .vdot.fail { background: var(--bs-red); }
+    .playhead {
       position: absolute;
       top: 0;
       bottom: 0;
       width: 2px;
-      background: #FFFFFF;
-      box-shadow: 0 0 10px rgba(255, 255, 255, 0.65);
+      background: var(--bs-red);
       pointer-events: none;
-      z-index: 6;
-      transition: left 90ms linear;
-    }
-
-    .clip {
-      position: absolute;
-      top: 7px;
-      height: 38px;
-      border-radius: 5px;
-      border: 1px solid transparent;
-      padding: 4px 7px;
-      font-family: var(--font-mono);
-      font-size: 10.5px;
-      display: flex;
-      flex-direction: column;
-      justify-content: center;
-      overflow: hidden;
-      white-space: nowrap;
-      text-overflow: ellipsis;
-      cursor: pointer;
-      transition: opacity 150ms ease, transform 120ms ease, border-color 120ms ease;
-    }
-
-    .clip:hover {
-      transform: translateY(-1px);
-      z-index: 4;
-    }
-
-    .clip.selected {
-      outline: 2px solid #FFFFFF;
-      outline-offset: 1px;
       z-index: 5;
     }
 
-    .clip-main {
-      background: rgba(16, 185, 129, 0.16);
-      border-color: rgba(16, 185, 129, 0.42);
-      color: #A7F3D0;
-    }
-
-    .clip-alpha {
-      background: rgba(56, 189, 248, 0.15);
-      border-color: rgba(56, 189, 248, 0.4);
-      color: #BAE6FD;
-    }
-
-    .clip-beta {
-      background: rgba(245, 158, 11, 0.15);
-      border-color: rgba(245, 158, 11, 0.42);
-      color: #FDE68A;
-    }
-
-    .clip-fail {
-      background: rgba(255, 59, 92, 0.22);
-      border-color: rgba(255, 59, 92, 0.72);
-      color: #FECDD3;
-    }
-
-    .clip-dropped {
-      opacity: 0.14;
-      border-style: dashed;
-      filter: grayscale(0.7);
-    }
-
-    .clip-dropped.raw-visible {
-      opacity: 0.78;
-      border-style: dashed;
-      border-color: var(--crimson);
-      filter: none;
-    }
-
-    .clip-tag {
-      font-size: 9.5px;
-      opacity: 0.85;
-    }
-
-    /* Frame Inspector */
-    .nle-inspector {
+    .nle-split {
       display: grid;
-      grid-template-columns: 1fr 1.15fr;
-      gap: 16px;
-      padding: 16px;
-      background: var(--bg-recess);
-      border-top: 1px solid var(--border);
+      grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
     }
-
-    .inspector-meta {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-
-    .inspector-badges {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 7px;
-      align-items: center;
-    }
-
-    .badge {
-      font-family: var(--font-mono);
-      font-size: 11px;
-      padding: 3px 8px;
-      border-radius: 4px;
-      border: 1px solid var(--border);
-      background: rgba(255, 255, 255, 0.04);
-      color: var(--text);
-    }
-
-    .badge-pass {
-      background: var(--emerald-soft);
-      border-color: rgba(16, 185, 129, 0.4);
-      color: #6EE7B7;
-    }
-
-    .badge-fail {
-      background: var(--crimson-soft);
-      border-color: rgba(255, 59, 92, 0.5);
-      color: #FDA4AF;
-    }
-
-    .badge-dropped {
-      background: var(--amber-soft);
-      border-color: rgba(245, 158, 11, 0.45);
-      color: #FCD34D;
-    }
-
-    .intent-text {
-      font-size: 14px;
-      color: #FFFFFF;
-      font-weight: 500;
-      margin: 0;
-    }
-
-    .inspector-kv {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 8px;
-      font-family: var(--font-mono);
-      font-size: 11.5px;
-      color: var(--text-muted);
-    }
-
-    .inspector-kv span {
-      color: var(--text);
-    }
-
-    .diff-box {
-      background: #07090E;
-      border: 1px solid var(--border);
-      border-radius: var(--radius-sm);
-      padding: 12px 14px;
-      font-family: var(--font-mono);
-      font-size: 12px;
-      line-height: 1.55;
-      overflow-x: auto;
-    }
-
-    .diff-file {
-      color: var(--text-dim);
-      margin-bottom: 6px;
-      font-size: 11px;
-    }
-
-    .diff-del {
-      color: #FDA4AF;
-      background: rgba(255, 59, 92, 0.14);
-      display: block;
-      padding: 1px 6px;
-      border-radius: 3px;
-    }
-
-    .diff-add {
-      color: #6EE7B7;
-      background: rgba(16, 185, 129, 0.14);
-      display: block;
-      padding: 1px 6px;
-      border-radius: 3px;
-    }
-
-    .diff-ctx {
-      color: var(--text-muted);
-      display: block;
-      padding: 1px 6px;
-    }
-
-    .nle-status-bar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 10px;
-      padding: 10px 16px;
-      background: #080A0F;
-      border-top: 1px solid var(--border);
-      font-family: var(--font-mono);
-      font-size: 11.5px;
-      color: var(--text-muted);
-    }
-
-    /* Harness Integrations Tabs */
-    .tabs-shell {
-      background: var(--bg-elev);
-      border: 1px solid var(--border-strong);
-      border-radius: var(--radius);
-      overflow: hidden;
-      box-shadow: var(--shadow-card);
-    }
-
-    .tab-bar {
-      display: flex;
-      align-items: center;
-      overflow-x: auto;
-      background: var(--bg-recess);
-      border-bottom: 1px solid var(--border);
-      padding: 6px 8px 0;
-      gap: 4px;
-    }
-
-    .tab-btn {
-      flex-shrink: 0;
-      border: none;
-      background: transparent;
-      color: var(--text-muted);
-      font-size: 13px;
-      font-weight: 500;
-      padding: 10px 14px;
-      border-bottom: 2px solid transparent;
-      transition: color 120ms ease, border-color 120ms ease;
-    }
-
-    .tab-btn:hover {
-      color: var(--text);
-    }
-
-    .tab-btn.active {
-      color: #FFFFFF;
-      border-bottom-color: var(--crimson);
-    }
-
-    .tab-panel {
-      display: none;
-      padding: 20px;
-    }
-
-    .tab-panel.active {
-      display: block;
-    }
-
-    .tab-meta-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      flex-wrap: wrap;
-      margin-bottom: 12px;
-    }
-
-    .tab-path {
-      font-family: var(--font-mono);
-      font-size: 12px;
-      color: var(--cyan);
-    }
-
-    .tab-note {
-      font-size: 13.5px;
-      color: var(--text-muted);
-      margin: 0 0 14px;
-    }
-
-    pre.code-block {
-      margin: 0;
-      padding: 16px;
-      border-radius: var(--radius-sm);
-      background: #07090E;
-      border: 1px solid var(--border);
+    .nle-code {
+      padding: 14px 16px;
+      border-right: 1px solid var(--bs-border);
+      background: var(--bs-ground);
       font-size: 12.5px;
       line-height: 1.6;
-      color: #E2E8F0;
       overflow-x: auto;
     }
-
-    /* Blood Showcase */
-    .pillars-grid {
+    .nle-code pre { margin: 0; font: inherit; white-space: pre; }
+    .line-add { display: block; background: rgba(52, 211, 153, 0.12); color: #86efac; }
+    .line-del { display: block; background: rgba(220, 31, 58, 0.18); color: #ff8091; }
+    .line-ctx { display: block; color: var(--bs-ink-2); }
+    .nle-meta {
+      padding: 14px 16px;
       display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 16px;
-      margin-bottom: 22px;
+      gap: 12px;
+      align-content: start;
+      font-size: 12.5px;
     }
+    .meta-k { color: var(--bs-ink-3); font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.06em; }
+    .meta-v { color: var(--bs-code); margin-top: 2px; }
+    .meta-v.pass { color: var(--bs-pass); }
+    .meta-v.fail { color: var(--bs-red-hi); }
 
-    .pillar {
-      background: var(--bg-elev);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 18px;
+    /* Code blocks (blood-lang.org Source.css style) */
+    .source-block {
+      border: 1px solid var(--bs-border);
+      background: var(--bs-surface);
+      padding: 16px 18px;
+      overflow-x: auto;
     }
-
-    .pillar h3 {
-      margin: 0 0 6px;
-      font-size: 15px;
-      font-weight: 600;
-      color: #FFFFFF;
-    }
-
-    .pillar p {
+    .source-block pre {
       margin: 0;
-      font-size: 13.5px;
-      color: var(--text-muted);
-      line-height: 1.55;
-    }
-
-    .code-split {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 16px;
-    }
-
-    .code-card {
-      background: var(--bg-elev);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      overflow: hidden;
-    }
-
-    .code-card-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 10px 14px;
-      background: var(--bg-recess);
-      border-bottom: 1px solid var(--border);
-      font-family: var(--font-mono);
-      font-size: 12px;
-      color: var(--text-muted);
-    }
-
-    .code-card pre.code-block {
-      border: none;
-      border-radius: 0;
-    }
-
-    /* Syntax tinting */
-    .kw { color: #FF5C7A; }
-    .ty { color: #38BDF8; }
-    .fn { color: #FCD34D; }
-    .st { color: #34D399; }
-    .cm { color: #64748B; }
-    .nu { color: #F59E0B; }
-
-    /* Footer */
-    footer {
-      padding: 40px 0 54px;
-      border-top: 1px solid var(--border);
+      font: inherit;
       font-size: 13px;
-      color: var(--text-dim);
+      line-height: 1.68;
+      color: var(--bs-code);
+      white-space: pre;
     }
+    .source-block mark {
+      background: var(--bs-red);
+      color: #090909;
+      font-weight: 700;
+      padding: 0.04em 0.3ch;
+    }
+    .source-block .cm { color: var(--bs-ink-3); font-style: italic; }
 
-    .footer-inner {
+    /* 3-layer progression list */
+    .layers {
+      display: grid;
+      gap: 14px;
+      margin-bottom: 24px;
+    }
+    .layer-item {
+      padding: 12px 16px;
+      border: 1px solid var(--bs-border);
+      background: var(--bs-surface);
+      display: grid;
+      grid-template-columns: 11ch minmax(0, 1fr);
+      gap: 14px;
+      font-size: 13.5px;
+    }
+    .layer-tag { color: var(--bs-red-hi); font-weight: 700; }
+    .layer-item strong { color: #fff; }
+    .layer-item p { margin: 4px 0 0; color: var(--bs-ink-2); font-size: 13px; }
+
+    footer {
+      padding: 36px 0 56px;
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 18px;
+      gap: 16px;
+      font-size: 13px;
+      color: var(--bs-ink-3);
     }
+    footer nav { display: flex; flex-wrap: wrap; gap: 20px; }
 
-    .footer-links {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 20px;
-      color: var(--text-muted);
+    @media (max-width: 860px) {
+      .band { grid-template-columns: minmax(0, 1fr); }
+      .rail { position: static; }
+      .why-grid, .nle-split { grid-template-columns: minmax(0, 1fr); }
+      .nle-code { border-right: 0; border-bottom: 1px solid var(--bs-border); }
+      .bench-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .topbar-nav { display: none; }
     }
-
-    .footer-links a:hover {
-      color: #FFFFFF;
-    }
-
-    @media (max-width: 960px) {
-      .kpi-grid { grid-template-columns: repeat(2, 1fr); }
-      .bench-split, .nle-inspector, .code-split, .pillars-grid { grid-template-columns: 1fr; }
-      .nav-links { display: none; }
-    }
-
     @media (max-width: 560px) {
-      .kpi-grid { grid-template-columns: 1fr; }
-      section { padding: 52px 0; }
-      .hero { padding: 48px 0 56px; }
+      .bar-line { grid-template-columns: 8.5ch minmax(0, 1fr) 12ch; gap: 8px; }
+      .layer-item { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+      .cmd-lines { padding-right: 0; }
+      .cmd-copy { position: static; display: block; margin-top: 8px; text-align: right; }
     }
   </style>
 </head>
 <body>
-  <header class="nav">
-    <div class="container nav-inner">
-      <a href="#top" class="brand" aria-label="Reel Home">
-        <svg width="24" height="24" viewBox="0 0 32 32" aria-hidden="true">
-          <rect width="32" height="32" rx="7" fill="#111520" stroke="#FF3B5C" stroke-width="2" />
-          <rect x="6" y="8" width="9" height="4" rx="1" fill="#38BDF8" />
-          <rect x="6" y="14" width="14" height="4" rx="1" fill="#FF3B5C" />
-          <rect x="11" y="20" width="15" height="4" rx="1" fill="#10B981" />
-          <rect x="16" y="5" width="2" height="22" fill="#F8FAFC" />
-        </svg>
-        <span>Reel</span>
-        <span class="brand-tag">REEL0001</span>
-      </a>
+  <!-- Authentic blood-lang.org rubber-stamp ink displacement filters -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <filter id="bs-stamp-ink" x="-12%" y="-25%" width="124%" height="150%" color-interpolation-filters="sRGB">
+        <feTurbulence type="fractalNoise" baseFrequency="0.055 0.085" numOctaves="2" seed="7" result="n" />
+        <feDisplacementMap in="SourceGraphic" in2="n" scale="3.0" xChannelSelector="R" yChannelSelector="G" />
+      </filter>
+      <filter id="bs-stamp-ink-2" x="-12%" y="-25%" width="124%" height="150%" color-interpolation-filters="sRGB">
+        <feTurbulence type="fractalNoise" baseFrequency="0.055 0.085" numOctaves="2" seed="19" result="n" />
+        <feDisplacementMap in="SourceGraphic" in2="n" scale="3.0" xChannelSelector="R" yChannelSelector="G" />
+      </filter>
+      <filter id="bs-stamp-ink-3" x="-12%" y="-25%" width="124%" height="150%" color-interpolation-filters="sRGB">
+        <feTurbulence type="fractalNoise" baseFrequency="0.055 0.085" numOctaves="2" seed="31" result="n" />
+        <feDisplacementMap in="SourceGraphic" in2="n" scale="2.8" xChannelSelector="R" yChannelSelector="G" />
+      </filter>
+      <filter id="bs-stamp-ink-soft" x="-6%" y="-10%" width="112%" height="120%" color-interpolation-filters="sRGB">
+        <feTurbulence type="fractalNoise" baseFrequency="0.03 0.05" numOctaves="2" seed="11" result="n" />
+        <feDisplacementMap in="SourceGraphic" in2="n" scale="1.6" xChannelSelector="R" yChannelSelector="G" />
+      </filter>
+    </defs>
+  </svg>
 
-      <nav class="nav-links" aria-label="Primary">
-        <a href="#video">Launch Video</a>
-        <a href="#benchmarks">Benchmarks</a>
-        <a href="#playground">NLE Timeline</a>
-        <a href="#integrations">Integrations</a>
-        <a href="#blood">Built in Blood</a>
-      </nav>
-
-      <div class="nav-actions">
-        <a class="btn btn-ghost" href="https://github.com/thoughtlesslabs/reel/blob/main/skills/reel/SKILL.md" target="_blank" rel="noopener">SKILL.md</a>
-        <a class="btn btn-primary" href="https://github.com/thoughtlesslabs/reel" target="_blank" rel="noopener">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.09 3.29 9.4 7.86 10.92.58.11.79-.25.79-.55v-2.1c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.29 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.83 1.19 3.09 0 4.41-2.69 5.39-5.26 5.67.41.36.78 1.06.78 2.13v3.16c0 .31.21.67.8.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
-          <span>GitHub</span>
+  <div class="sheet">
+    <!-- Quiet Header -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <a class="topbar-mark" href="#top">
+          <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="2" y="3" width="20" height="18" fill="none" stroke="#dc1f3a" stroke-width="2" />
+            <rect x="5" y="6" width="6" height="3" fill="#e3e1dd" />
+            <rect x="5" y="11" width="11" height="3" fill="#dc1f3a" />
+            <rect x="9" y="16" width="10" height="3" fill="#34d399" />
+            <rect x="13" y="2" width="2" height="20" fill="#fff" />
+          </svg>
+          <span>REEL</span>
         </a>
+        <span class="topbar-ver">v0.1.0 · blood 0.0.28</span>
       </div>
-    </div>
-  </header>
+      <nav class="topbar-nav" aria-label="Sections">
+        <a href="#why">why use it</a>
+        <a href="#benchmarks">really fast</a>
+        <a href="#film">film</a>
+        <a href="#scrub">scrubbing</a>
+        <a href="#harnesses">harnesses</a>
+        <a href="#blood">blood</a>
+      </nav>
+    </header>
 
-  <main id="top">
-    <!-- 1. HERO + LAUNCH VIDEO THEATER -->
-    <section class="hero">
-      <div class="container">
-        <div class="hero-copy">
-          <div class="hero-kicker">CAUSAL FLIGHT RECORDER &amp; MULTI-AGENT NLE TIMELINE · BUILT IN <strong>BLOOD</strong></div>
-          <h1>Scrub AI agents like a video editor. Ship clean Git commits.</h1>
-          <p class="hero-sub">
-            Reel layers an append-only <code>REEL0001</code> Raw Tape and non-destructive Cut Layer directly on top of Git.
-            Fork parallel agent tracks, pinpoint breaking frames in O(1) with zero rebuilds, drop dead ends without losing a byte, and compile only the winning edit to Git.
-          </p>
+    <!-- HERO -->
+    <section id="top" class="hero">
+      <div class="hero-lockup">
+        <svg width="64" height="64" viewBox="0 0 64 64" aria-hidden="true" style="flex:none;filter:url(#bs-stamp-ink-soft)">
+          <circle cx="32" cy="32" r="28" fill="#dc1f3a" />
+          <circle cx="32" cy="32" r="8" fill="#0a0a0a" />
+          <circle cx="32" cy="14" r="5" fill="#0a0a0a" />
+          <circle cx="48" cy="41" r="5" fill="#0a0a0a" />
+          <circle cx="16" cy="41" r="5" fill="#0a0a0a" />
+        </svg>
+        <h1 class="hero-wordmark">REEL</h1>
+      </div>
 
-          <div class="install-box" aria-label="Quick setup">
-            <div class="install-bar">
-              <div class="seg-group" role="tablist" aria-label="Setup mode">
-                <button id="mode-agent" class="seg-btn active" role="tab" aria-selected="true" type="button">Agent Prompt</button>
-                <button id="mode-cli" class="seg-btn" role="tab" aria-selected="false" type="button">Terminal Install</button>
-              </div>
-              <span id="install-hint" class="install-hint">Paste into OpenCode, T3 Code, Antigravity, Claude Code, or Codex</span>
-            </div>
-            <div class="install-cmd-row">
-              <code id="install-cmd" class="install-cmd"><span class="install-prefix">&gt;</span>Set up Reel from https://github.com/thoughtlesslabs/reel and read its skill.</code>
-              <button id="copy-hero-btn" class="copy-btn" type="button">Copy</button>
-            </div>
-          </div>
+      <p class="hero-lead">
+        a <span class="stamp">set-and-forget</span> flight recorder for AI agents.<br />
+        <span class="stamp s2">scrub any edit</span> at <span class="stamp s3">14,447 FPS</span> and <span class="stamp">rewind</span> in one command.<br />
+        layers on top of <span class="stamp s2">Git</span>. written in <span class="stamp s3">Blood</span>.
+      </p>
 
-          <div class="hero-ctas">
-            <a class="btn btn-primary" href="#playground">Try Interactive Timeline</a>
-            <a class="btn" href="https://github.com/thoughtlesslabs/reel" target="_blank" rel="noopener">Star on GitHub</a>
-            <a class="btn" href="https://github.com/thoughtlesslabs/reel/blob/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener">Read ARCHITECTURE.md</a>
-          </div>
-        </div>
+      <p class="hero-note">
+        <strong>zero migration.</strong> keep GitHub, PRs, and CI. run <code>reel watch &amp;</code> once so you never lose work even when an agent goes completely off the rails.
+      </p>
 
-        <div id="video" class="theater">
-          <div class="theater-chrome">
-            <span class="theater-title"><span class="rec-dot"></span> reel-launch.mp4 — Multi-Agent NLE Timeline &amp; O(1) Bisect</span>
-            <span class="tabular">720p · 30fps · Rendered in Blood Motion + Audio</span>
-          </div>
-          <div class="video-stage">
-            <video id="launch-video" controls playsinline preload="metadata" poster="assets/reel-poster.png">
-              <source src="assets/reel-launch.mp4" type="video/mp4" />
-            </video>
-            <button id="video-play-overlay" class="video-overlay" type="button" aria-label="Play Reel launch video">
-              <span class="play-ring">
-                <svg width="26" height="26" viewBox="0 0 24 24" fill="#FFFFFF" aria-hidden="true"><path d="M8 5.14v14l11-7-11-7z"/></svg>
-              </span>
-              <span class="overlay-caption">Watch Launch Cut · 3 Tracks · O(1) Bisect · Built &amp; Rendered in Blood</span>
-            </button>
-          </div>
-          <div class="theater-footer">
-            <span>Zero Git migration required. Works alongside existing branches, PRs, and CI.</span>
-            <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;">
-              <a class="download-link" href="assets/reel-launch.mp4" download>
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                16:9 Launch MP4
-              </a>
-              <a class="download-link" href="assets/reel-launch-square.mp4" download>
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                1:1 Social MP4
-              </a>
-            </div>
-          </div>
-        </div>
+      <div class="tabs" role="tablist" aria-label="Install mode">
+        <button class="tab" role="tab" aria-selected="true" data-install="agent" type="button">agent</button>
+        <button class="tab" role="tab" aria-selected="false" data-install="terminal" type="button">terminal</button>
+        <button class="tab" role="tab" aria-selected="false" data-install="watch" type="button">set &amp; forget</button>
+      </div>
+
+      <button id="hero-cmd-btn" class="cmd-box" type="button" aria-label="Copy command">
+        <span id="hero-cmd-lines" class="cmd-lines">
+          <span class="cmd-line">Set up Reel from <span class="cmd-url">https://github.com/thoughtlesslabs/reel</span> and read its skill.</span>
+        </span>
+        <span id="hero-cmd-copy" class="cmd-copy">copy</span>
+      </button>
+
+      <div class="hero-actions">
+        <a class="star-link" href="https://github.com/thoughtlesslabs/reel" target="_blank" rel="noopener">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="#dc1f3a" aria-hidden="true"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
+          <span>Star on GitHub</span>
+          <span class="star-count">thoughtlesslabs/reel</span>
+        </a>
+        <a class="hero-link-red" href="#scrub">try live timeline &rarr;</a>
+        <a href="https://github.com/thoughtlesslabs/reel/blob/main/skills/reel/SKILL.md" target="_blank" rel="noopener">SKILL.md</a>
+        <a href="https://github.com/thoughtlesslabs/reel/blob/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener">architecture</a>
       </div>
     </section>
 
-    <!-- 2. NUMBERS THAT MATTER (REAL BLOOD BENCHMARKS) -->
-    <section id="benchmarks">
-      <div class="container">
-        <div class="section-head">
-          <p class="section-eyebrow">01 · Measured Performance (Blood v0.0.28 Native Binary)</p>
-          <h2 class="section-title">Numbers that matter at agent speed.</h2>
-          <p class="section-lead">
-            Multi-agent loops emit thousands of edits, tool calls, and test runs per session.
-            Reel writes directly to an append-only <code>REEL0001</code> binary tape with <code>std.compress.zstd</code> I-frames and a fixed-stride 16-byte O(1) index.
-          </p>
+    <!-- 1. WHY USE IT -->
+    <section id="why" class="band">
+      <div class="rail">
+        <h2>why use it</h2>
+        <p>why wouldn't you just prompt your agent instead?</p>
+        <p>because the exact moment an agent goes off the rails is when it stops following your prompts.</p>
+      </div>
+      <div class="body">
+        <div class="tabs" role="tablist" aria-label="Real use cases">
+          <button class="tab why-tab" role="tab" aria-selected="true" data-why="runaway" type="button">runaway agent</button>
+          <button class="tab why-tab" role="tab" aria-selected="false" data-why="review" type="button">blind PR wall</button>
+          <button class="tab why-tab" role="tab" aria-selected="false" data-why="parallel" type="button">parallel agents</button>
         </div>
 
+        <p id="why-summary" class="why-summary"></p>
+
+        <div class="why-grid">
+          <div class="panel">
+            <div class="panel-head">
+              <strong>without reel</strong>
+              <span class="bad" id="why-bad-tag">lost work</span>
+            </div>
+            <pre id="why-bad-code"></pre>
+          </div>
+          <div class="panel">
+            <div class="panel-head">
+              <strong>with reel</strong>
+              <span class="good" id="why-good-tag">1 command</span>
+            </div>
+            <pre id="why-good-code"></pre>
+          </div>
+        </div>
+
+        <div id="why-verdict" class="why-verdict"></div>
+      </div>
+    </section>
+
+    <!-- 2. REALLY FAST (EXACT BLOOD BENCHMARKS) -->
+    <section id="benchmarks" class="band">
+      <div class="rail">
+        <h2>really fast</h2>
+        <p>measured on Ubuntu 24.04 x86_64 with the 1.4 MB native Blood binary.</p>
+        <p>zero external dependencies. zstd I-frames every 128 edits.</p>
+      </div>
+      <div class="body">
         <!-- BENCH_METRICS_START -->
-        <div class="kpi-grid">
-          <div class="kpi-card">
-            <div class="kpi-label">100,000 Frame Capture</div>
-            <div class="kpi-value accent-crimson tabular">0.276 s</div>
-            <div class="kpi-detail"><strong>362,186 ops/sec</strong> (1.62 &micro;s median) in native Blood &mdash; <strong>8,016&times; faster</strong> than sequential Git commits.</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-label">Random-Access Scrubbing</div>
-            <div class="kpi-value accent-cyan tabular">14,447 FPS</div>
-            <div class="kpi-detail"><strong>67.6 &micro;s p50</strong> (69.2 &micro;s avg) across 100,000 frames via O(1) index + zstd I-frame seek. 240&times; faster than 60fps video.</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-label">Disk Footprint (100k frames)</div>
-            <div class="kpi-value accent-emerald tabular">20.49 MB</div>
-            <div class="kpi-detail"><strong>30.4&times; compression</strong> vs 622.9 MB raw logical snapshots and <strong>7.18&times; smaller</strong> than Git (147.1 MB extrapolated).</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-label">Peak Memory (RSS)</div>
-            <div class="kpi-value accent-amber tabular">3.66 MB</div>
-            <div class="kpi-detail">3,744 KB VmHWM in a 1.4 MB zero-dep Blood binary. Less than <strong>0.003% CPU</strong> at continuous typing speed.</div>
-          </div>
-        </div>
+        <p class="bench-headline">
+          <span class="stamp">8,016&times; faster</span> than Git at recording 100,000 causal edits.
+          scrubs across all 100,000 frames at <span class="stamp s2">14,447 FPS</span> using <span class="stamp s3">3.66 MB</span> of RAM.
+        </p>
 
-        <div class="bench-split">
-          <div class="panel">
-            <h3 class="panel-title">
-              <span>Reel (Blood v0.0.28 Native) vs Git Baseline</span>
-              <span class="panel-sub">100,000 frames · lower is faster / smaller</span>
-            </h3>
-
-            <div class="bar-group">
-              <div class="bar-heading"><span>Recording 100k causal frames</span><span class="mono">8,016&times; faster</span></div>
-              <div class="bar-row">
-                <span>Reel tape</span>
-                <div class="bar-track"><div class="bar-fill reel" style="width: 1.5%;"></div></div>
-                <span class="bar-val tabular">0.276 s</span>
-              </div>
-              <div class="bar-row">
-                <span>Git commits</span>
-                <div class="bar-track"><div class="bar-fill git" style="width: 100%;"></div></div>
-                <span class="bar-val tabular">2,213 s (36.9m)</span>
-              </div>
+        <div class="bench-table">
+          <div class="bench-row">
+            <div class="bench-meta">
+              <span class="bench-label">capture 100,000 frames (with 781 zstd I-frames)</span>
+              <span class="bench-gain">8,016&times; faster</span>
             </div>
-
-            <div class="bar-group">
-              <div class="bar-heading"><span>Storage footprint on disk (100k)</span><span class="mono">7.18&times; smaller</span></div>
-              <div class="bar-row">
-                <span>Reel zstd</span>
-                <div class="bar-track"><div class="bar-fill reel-cyan" style="width: 13.9%;"></div></div>
-                <span class="bar-val tabular">20.49 MB</span>
+            <div class="bench-bars">
+              <div class="bar-line">
+                <span class="bar-who">reel</span>
+                <div class="bar-track"><div class="bar-fill" style="width: 1.5%;"></div></div>
+                <span class="bar-val">0.276 s</span>
               </div>
-              <div class="bar-row">
-                <span>Git .git/</span>
-                <div class="bar-track"><div class="bar-fill git" style="width: 100%;"></div></div>
-                <span class="bar-val tabular">147.1 MB</span>
-              </div>
-            </div>
-
-            <div class="bar-group">
-              <div class="bar-heading"><span>Random seek / regression bisect</span><span class="mono">14,447 FPS · zero rebuilds</span></div>
-              <div class="bar-row">
-                <span>reel scrub</span>
-                <div class="bar-track"><div class="bar-fill reel" style="width: 1.2%;"></div></div>
-                <span class="bar-val tabular">67.6 &micro;s</span>
-              </div>
-              <div class="bar-row">
-                <span>git bisect</span>
-                <div class="bar-track"><div class="bar-fill git" style="width: 100%;"></div></div>
-                <span class="bar-val tabular">Minutes</span>
+              <div class="bar-line">
+                <span class="bar-who">git commit</span>
+                <div class="bar-track"><div class="bar-fill base" style="width: 100%;"></div></div>
+                <span class="bar-val dim">2,213 s (36.9m)</span>
               </div>
             </div>
           </div>
 
-          <div class="panel">
-            <h3 class="panel-title">
-              <span>CPU &amp; I/O Overhead Math</span>
-              <span class="panel-sub">Measured via /proc/self/status &amp; monotonic ns</span>
-            </h3>
-            <ul class="math-list">
-              <li>
-                <strong>1.62 &micro;s median / 2.76 &micro;s avg (incl. 781 zstd I-frames)</strong>
-                Appending a P-frame delta + 16-byte index entry writes sequentially with zero Git index lock contention.
-              </li>
-              <li>
-                <strong>zstd I-frame every 128 frames</strong>
-                Random scrub to any frame in a 100k-frame tape replays at most 127 deltas in <strong>69.2 &micro;s avg</strong> (p99: 138 &micro;s).
-              </li>
-              <li>
-                <strong>1,000 agent ops/sec = 0.27% of 1 CPU core</strong>
-                Even under an aggressive multi-agent coding swarm, Reel stays under 3.7 MB RSS and never stalls your editor.
-              </li>
-            </ul>
+          <div class="bench-row">
+            <div class="bench-meta">
+              <span class="bench-label">median latency per edit (p50)</span>
+              <span class="bench-gain">13,650&times; lower</span>
+            </div>
+            <div class="bench-bars">
+              <div class="bar-line">
+                <span class="bar-who">reel</span>
+                <div class="bar-track"><div class="bar-fill" style="width: 1.2%;"></div></div>
+                <span class="bar-val">1.62 &micro;s</span>
+              </div>
+              <div class="bar-line">
+                <span class="bar-who">git commit</span>
+                <div class="bar-track"><div class="bar-fill base" style="width: 100%;"></div></div>
+                <span class="bar-val dim">22,132 &micro;s</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="bench-row">
+            <div class="bench-meta">
+              <span class="bench-label">disk footprint for 100,000 frames (622.9 MB raw logical)</span>
+              <span class="bench-gain">7.18&times; smaller</span>
+            </div>
+            <div class="bench-bars">
+              <div class="bar-line">
+                <span class="bar-who">reel zstd</span>
+                <div class="bar-track"><div class="bar-fill" style="width: 13.9%;"></div></div>
+                <span class="bar-val">20.49 MB</span>
+              </div>
+              <div class="bar-line">
+                <span class="bar-who">git .git/</span>
+                <div class="bar-track"><div class="bar-fill base" style="width: 100%;"></div></div>
+                <span class="bar-val dim">147.08 MB</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="bench-row">
+            <div class="bench-meta">
+              <span class="bench-label">random-access scrub across 100,000 frames (1,000 samples)</span>
+              <span class="bench-gain">14,447 FPS</span>
+            </div>
+            <div class="bench-bars">
+              <div class="bar-line">
+                <span class="bar-who">reel scrub</span>
+                <div class="bar-track"><div class="bar-fill" style="width: 2%;"></div></div>
+                <span class="bar-val">67.6 &micro;s p50</span>
+              </div>
+              <div class="bar-line">
+                <span class="bar-who">60fps video</span>
+                <div class="bar-track"><div class="bar-fill base" style="width: 100%;"></div></div>
+                <span class="bar-val dim">16,667 &micro;s budget</span>
+              </div>
+            </div>
           </div>
         </div>
 
-        <div class="repro-bar">
-          <div>
-            <span class="install-prefix">$</span>
-            <code id="bench-cmd">reel bench --frames 100000 --keyframe-interval 128 --compare-git --json</code>
+        <div class="bench-stats">
+          <div class="bstat">
+            <div class="bstat-k">throughput</div>
+            <div class="bstat-v red">362,186/s</div>
+            <div class="bstat-s">p95 3.24 &micro;s</div>
           </div>
-          <button class="copy-btn" type="button" data-copy="reel bench --frames 100000 --keyframe-interval 128 --compare-git --json">Copy command</button>
+          <div class="bstat">
+            <div class="bstat-k">scrub speed</div>
+            <div class="bstat-v">14,447 FPS</div>
+            <div class="bstat-s">69.2 &micro;s avg</div>
+          </div>
+          <div class="bstat">
+            <div class="bstat-k">peak memory</div>
+            <div class="bstat-v">3.66 MB</div>
+            <div class="bstat-s">3,744 KB VmHWM</div>
+          </div>
+          <div class="bstat">
+            <div class="bstat-k">binary size</div>
+            <div class="bstat-v">1.4 MB</div>
+            <div class="bstat-s">pure Blood std</div>
+          </div>
         </div>
+
+        <button class="cmd-box" type="button" style="margin-top:20px" data-copy-text="reel bench --frames 100000 --keyframe-interval 128 --compare-git --json">
+          <span class="cmd-lines"><span class="cmd-line"><span class="cmd-dim">$</span> reel bench --frames 100000 --keyframe-interval 128 --compare-git --json</span></span>
+          <span class="cmd-copy">copy</span>
+        </button>
         <!-- BENCH_METRICS_END -->
       </div>
     </section>
 
-    <!-- 3. INTERACTIVE PLAYABLE NLE TIMELINE PLAYGROUND -->
-    <section id="playground">
-      <div class="container">
-        <div class="section-head">
-          <p class="section-eyebrow">02 · Interactive Playground</p>
-          <h2 class="section-title">Scrub 3 parallel tracks. Drop rabbit holes. Keep every byte.</h2>
-          <p class="section-lead">
-            Drag the playhead, hit <strong>Play</strong>, switch <strong>Semantic Zoom</strong>, trigger <strong>O(1) Bisect</strong> to jump straight to Agent Alpha's regression, or toggle <strong>Raw Tape Recovery</strong> to inspect and restore dropped frames.
-          </p>
-        </div>
-
-        <div class="nle-shell" aria-label="Interactive Reel NLE Timeline">
-          <div class="nle-toolbar">
-            <div class="nle-controls-left">
-              <button id="nle-play-btn" class="nle-btn" type="button">
-                <span id="nle-play-icon">&#9654;</span>
-                <span id="nle-play-label">Play</span>
-              </button>
-              <button id="nle-bisect-btn" class="nle-btn bisect-btn" type="button">
-                &#9889; Jump to Regression (O(1) Bisect)
-              </button>
-              <span id="nle-timecode" class="nle-timecode tabular">F01 / 24 · 00:00.00</span>
-            </div>
-
-            <div class="nle-controls-right">
-              <div class="seg-group" role="group" aria-label="Semantic zoom level">
-                <button class="seg-btn zoom-btn" data-zoom="keystroke" type="button">Keystroke</button>
-                <button class="seg-btn zoom-btn active" data-zoom="causal" type="button">Causal</button>
-                <button class="seg-btn zoom-btn" data-zoom="clip" type="button">Clip</button>
-              </div>
-              <label id="raw-toggle-label" class="toggle-pill">
-                <input id="nle-raw-toggle" type="checkbox" />
-                <span>Raw Tape Recovery</span>
-              </label>
-            </div>
+    <!-- 3. LAUNCH FILM -->
+    <section id="film" class="band">
+      <div class="rail">
+        <h2>launch film</h2>
+        <p>rendered 100% by a Blood program using <code>motion</code> springs, <code>svg</code>, <code>text.font</code>, and synthesized 48 kHz <code>audio</code>.</p>
+        <p>re-render with your own benchmark numbers via <code>./video/render.sh</code>.</p>
+      </div>
+      <div class="body">
+        <div class="film-frame">
+          <div class="film-bar">
+            <span><span class="rec-dot"></span>reel-launch.mp4</span>
+            <span>1280&times;720 · 30fps · 26s · Blood Motion + Audio</span>
           </div>
-
-          <div class="nle-canvas">
-            <div class="nle-scrubber-row">
-              <div class="scrubber-label">Playhead Scrubber</div>
-              <div class="scrubber-wrap">
-                <div class="scrubber-ruler tabular">
-                  <span>F01</span>
-                  <span>F06</span>
-                  <span>F12</span>
-                  <span>F14 (FAIL)</span>
-                  <span>F18</span>
-                  <span>F24</span>
-                </div>
-                <input id="nle-scrubber" type="range" min="1" max="24" value="1" aria-label="Timeline frame scrubber" />
-              </div>
-            </div>
-
-            <div id="tracks-viewport" class="tracks-viewport">
-              <div class="track-row">
-                <div class="track-meta">
-                  <div class="track-name"><span class="track-dot" style="background: var(--emerald);"></span>main</div>
-                  <div class="track-sub">human + winning cut</div>
-                </div>
-                <div class="track-lane" data-track="main">
-                  <div class="playhead-line"></div>
-                </div>
-              </div>
-
-              <div class="track-row">
-                <div class="track-meta">
-                  <div class="track-name"><span class="track-dot" style="background: var(--cyan);"></span>agent-alpha</div>
-                  <div class="track-sub">dropped F14..F19</div>
-                </div>
-                <div class="track-lane" data-track="agent-alpha">
-                  <div class="playhead-line"></div>
-                </div>
-              </div>
-
-              <div class="track-row">
-                <div class="track-meta">
-                  <div class="track-name"><span class="track-dot" style="background: var(--amber);"></span>agent-beta</div>
-                  <div class="track-sub">verified &rarr; cherry-picked</div>
-                </div>
-                <div class="track-lane" data-track="agent-beta">
-                  <div class="playhead-line"></div>
-                </div>
-              </div>
-            </div>
+          <div class="film-stage">
+            <video id="launch-video" controls playsinline preload="metadata" poster="assets/reel-poster.png">
+              <source src="assets/reel-launch.mp4" type="video/mp4" />
+            </video>
+            <button id="film-overlay" class="film-overlay" type="button" aria-label="Play launch film">
+              <span class="film-play">&#9654; play film (0:26)</span>
+            </button>
           </div>
-
-          <div class="nle-inspector">
-            <div class="inspector-meta">
-              <div id="insp-badges" class="inspector-badges"></div>
-              <p id="insp-intent" class="intent-text"></p>
-              <div id="insp-kv" class="inspector-kv tabular"></div>
-              <div id="insp-actions" style="display:flex; gap:8px; flex-wrap:wrap;"></div>
+          <div class="film-foot">
+            <span>source: <a href="https://github.com/thoughtlesslabs/reel/tree/main/video" target="_blank" rel="noopener">video/scenes.blood</a></span>
+            <div class="film-links">
+              <a href="assets/reel-launch.mp4" download>download 16:9 mp4</a>
+              <a href="assets/reel-launch-square.mp4" download>download 1:1 social mp4</a>
             </div>
-            <div id="insp-diff" class="diff-box"></div>
-          </div>
-
-          <div class="nle-status-bar tabular">
-            <span id="nle-summary">Raw Tape: 24 frames (REEL0001) · Cut Layer: 18 active, 6 dropped</span>
-            <span id="nle-export-preview">reel git-export &rarr; 3 clean atomic Git commits</span>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- 4. UNIVERSAL AI HARNESS INTEGRATION -->
-    <section id="integrations">
-      <div class="container">
-        <div class="section-head">
-          <p class="section-eyebrow">03 · Universal AI Harness Integration</p>
-          <h2 class="section-title">One binary. Every coding agent. Zero daemon bloat.</h2>
-          <p class="section-lead">
-            Reel speaks native stdio MCP (<code>reel mcp</code>) and ships a universal <code>SKILL.md</code>.
-            Drop it into OpenCode, T3 Code, Antigravity, Claude Code, Codex, or plain Git hooks in under 30 seconds.
-          </p>
+    <!-- 4. INTERACTIVE SCRUBBING -->
+    <section id="scrub" class="band">
+      <div class="rail">
+        <h2>scrubbing</h2>
+        <p>drag the playhead across 3 parallel tracks.</p>
+        <p>click <code>bisect</code> to jump straight to Agent Alpha's bug. toggle <code>raw tape</code> to inspect dropped rabbit holes without losing a byte.</p>
+      </div>
+      <div class="body">
+        <div class="tabs" role="tablist" aria-label="Semantic zoom">
+          <button class="tab zoom-tab" role="tab" aria-selected="true" data-zoom="keystroke" type="button">all frames</button>
+          <button class="tab zoom-tab" role="tab" aria-selected="false" data-zoom="causal" type="button">causal steps</button>
+          <button class="tab zoom-tab" role="tab" aria-selected="false" data-zoom="clip" type="button">git clips</button>
         </div>
 
-        <div class="tabs-shell">
-          <div class="tab-bar" role="tablist" aria-label="AI harness integrations">
-            <button class="tab-btn active" data-tab="agent-prompt" role="tab" aria-selected="true" type="button">Agent Prompt</button>
-            <button class="tab-btn" data-tab="opencode" role="tab" aria-selected="false" type="button">OpenCode</button>
-            <button class="tab-btn" data-tab="t3code" role="tab" aria-selected="false" type="button">T3 Code</button>
-            <button class="tab-btn" data-tab="antigravity" role="tab" aria-selected="false" type="button">Antigravity</button>
-            <button class="tab-btn" data-tab="claude-code" role="tab" aria-selected="false" type="button">Claude Code</button>
-            <button class="tab-btn" data-tab="codex" role="tab" aria-selected="false" type="button">Codex</button>
-            <button class="tab-btn" data-tab="git-hooks" role="tab" aria-selected="false" type="button">Git Hooks</button>
+        <div class="nle">
+          <div class="nle-top">
+            <div class="nle-btns">
+              <button id="btn-prev" class="btn-sq" type="button">&larr;</button>
+              <button id="btn-play" class="btn-sq primary" type="button">play</button>
+              <button id="btn-next" class="btn-sq" type="button">&rarr;</button>
+              <button id="btn-bisect" class="btn-sq" type="button">bisect (99 &micro;s)</button>
+            </div>
+            <div class="nle-btns">
+              <button id="btn-drop" class="btn-sq active" type="button">rabbit hole: dropped</button>
+              <button id="btn-raw" class="btn-sq" type="button">raw tape: off</button>
+            </div>
           </div>
 
-          <div class="tab-panel active" id="tab-agent-prompt">
-            <div class="tab-meta-row">
-              <span class="tab-path">Universal 1-line Agent Onboarding</span>
-              <button class="copy-btn" type="button" data-copy="Set up Reel from https://github.com/thoughtlesslabs/reel and read its skill.">Copy prompt</button>
+          <div class="nle-scrub-row">
+            <div class="nle-status">
+              <span id="nle-frame-label">F18 · main · merge winning clip</span>
+              <span id="nle-verify-label" style="color:var(--bs-pass)">PASS 48/48 · 16ms</span>
             </div>
-            <p class="tab-note">Paste this into any coding agent. It installs the native Blood binary, reads <code>skills/reel/SKILL.md</code>, wires <code>reel mcp</code>, and initializes <code>.reel/</code>.</p>
-            <pre class="code-block">Set up Reel from https://github.com/thoughtlesslabs/reel and read its skill.</pre>
+            <input id="nle-slider" class="nle-range" type="range" min="0" max="10" value="10" aria-label="Scrub timeline" />
           </div>
 
-          <div class="tab-panel" id="tab-opencode">
-            <div class="tab-meta-row">
-              <span class="tab-path">integrations/opencode/opencode.json</span>
-              <button class="copy-btn" type="button" data-copy-target="code-opencode">Copy JSON</button>
-            </div>
-            <p class="tab-note">Drop into your repository root or merge into <code>~/.config/opencode/opencode.json</code>.</p>
-            <pre id="code-opencode" class="code-block">{
-  "$schema": "https://opencode.ai/config.json",
-  "mcp": {
-    "reel": {
-      "type": "local",
-      "command": ["reel", "mcp"],
-      "enabled": true
-    }
-  }
-}</pre>
+          <div class="tracks" id="nle-tracks">
+            <div id="nle-playhead" class="playhead" style="left: 160px;"></div>
+            <div id="nle-lanes"></div>
           </div>
 
-          <div class="tab-panel" id="tab-t3code">
-            <div class="tab-meta-row">
-              <span class="tab-path">integrations/t3code/mcp.json</span>
-              <button class="copy-btn" type="button" data-copy-target="code-t3code">Copy JSON</button>
+          <div class="nle-split">
+            <div class="nle-code">
+              <pre id="nle-diff"></pre>
             </div>
-            <p class="tab-note">Works seamlessly with T3 Code and Cursor MCP workspaces.</p>
-            <pre id="code-t3code" class="code-block">{
-  "mcpServers": {
-    "reel": {
-      "command": "reel",
-      "args": ["mcp"],
-      "env": {
-        "REEL_ACTOR": "t3code-agent"
-      }
-    }
-  }
-}</pre>
-          </div>
-
-          <div class="tab-panel" id="tab-antigravity">
-            <div class="tab-meta-row">
-              <span class="tab-path">integrations/antigravity/README.md</span>
-              <button class="copy-btn" type="button" data-copy-target="code-antigravity">Copy setup</button>
+            <div class="nle-meta">
+              <div>
+                <div class="meta-k">actor &amp; track</div>
+                <div class="meta-v" id="meta-actor"></div>
+              </div>
+              <div>
+                <div class="meta-k">causal intent</div>
+                <div class="meta-v" id="meta-intent"></div>
+              </div>
+              <div>
+                <div class="meta-k">verification</div>
+                <div class="meta-v" id="meta-verify"></div>
+              </div>
+              <div>
+                <div class="meta-k">cut layer status</div>
+                <div class="meta-v" id="meta-cut"></div>
+              </div>
             </div>
-            <p class="tab-note">Install the universal Reel skill globally and connect <code>reel mcp</code> in Antigravity.</p>
-            <pre id="code-antigravity" class="code-block">mkdir -p "$HOME/.agents/skills/reel"
-curl -fsSL https://raw.githubusercontent.com/thoughtlesslabs/reel/main/skills/reel/SKILL.md \
-  -o "$HOME/.agents/skills/reel/SKILL.md"
-
-# Register MCP server: command="reel", args=["mcp"]</pre>
-          </div>
-
-          <div class="tab-panel" id="tab-claude-code">
-            <div class="tab-meta-row">
-              <span class="tab-path">integrations/claude-code/settings.json</span>
-              <button class="copy-btn" type="button" data-copy-target="code-claude">Copy JSON</button>
-            </div>
-            <p class="tab-note">Combines native <code>reel mcp</code> tools with automatic PostToolUse capture on every Edit and Bash verification.</p>
-            <pre id="code-claude" class="code-block">{
-  "mcpServers": {
-    "reel": { "command": "reel", "args": ["mcp"] }
-  },
-  "hooks": {
-    "PostToolUse": [
-      {
-        "matcher": "Edit|Write|MultiEdit",
-        "hooks": [{ "type": "command", "command": "reel record --actor claude-code --kind edit --intent \"Claude Code edit\" --auto-diff || true" }]
-      }
-    ]
-  }
-}</pre>
-          </div>
-
-          <div class="tab-panel" id="tab-codex">
-            <div class="tab-meta-row">
-              <span class="tab-path">integrations/codex/config.toml</span>
-              <button class="copy-btn" type="button" data-copy-target="code-codex">Copy TOML</button>
-            </div>
-            <p class="tab-note">Append to <code>~/.codex/config.toml</code> or project-local <code>.codex/config.toml</code>.</p>
-            <pre id="code-codex" class="code-block">[mcp_servers.reel]
-command = "reel"
-args = ["mcp"]
-
-[mcp_servers.reel.env]
-REEL_ACTOR = "codex"</pre>
-          </div>
-
-          <div class="tab-panel" id="tab-git-hooks">
-            <div class="tab-meta-row">
-              <span class="tab-path">integrations/git-hooks/install-hooks.sh</span>
-              <button class="copy-btn" type="button" data-copy-target="code-githooks">Copy command</button>
-            </div>
-            <p class="tab-note">Automatically mirrors every human <code>git commit</code> into your Reel timeline (while safely ignoring commits exported by <code>reel git-export</code>).</p>
-            <pre id="code-githooks" class="code-block">bash integrations/git-hooks/install-hooks.sh
-
-# Human commits now appear on the timeline automatically:
-# [checkpoint] human:alice — "[git:9f2a10c] Add rate-limit config"</pre>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- 5. WHY BUILT IN BLOOD -->
-    <section id="blood">
-      <div class="container">
-        <div class="section-head">
-          <p class="section-eyebrow">04 · Systems Engineering</p>
-          <h2 class="section-title">Why Reel is built in Blood.</h2>
-          <p class="section-lead">
-            A flight recorder sitting on the critical path of every edit must be fast, crash-safe, and exhaustively tested.
-            <strong>Blood v0.0.28</strong> (<a href="https://blood-lang.org" target="_blank" rel="noopener" style="color:var(--crimson);">blood-lang.org</a>) gives Reel native binaries, explicit typed effects, zero-disk deterministic tests, and built-in shrinking property tests.
-          </p>
+    <!-- 5. SET & FORGET + UNIVERSAL AI HARNESSES -->
+    <section id="harnesses" class="band">
+      <div class="rail">
+        <h2>set &amp; forget</h2>
+        <p>works silently underneath any editor or agent, or directly over native stdio MCP.</p>
+        <p>one 1.4 MB binary. 18 MCP tools. zero Node or Python runtime required.</p>
+      </div>
+      <div class="body">
+        <div class="layers">
+          <div class="layer-item">
+            <span class="layer-tag">layer 0</span>
+            <div>
+              <strong>silent black box (<code>reel watch &amp;</code>)</strong>
+              <p>walks workspace files and appends deltas automatically at 3.66 MB RAM. if an agent nukes your repo in bash, run <code>reel restore --frame N</code>.</p>
+            </div>
+          </div>
+          <div class="layer-item">
+            <span class="layer-tag">layer 1</span>
+            <div>
+              <strong>automatic harness &amp; git hooks</strong>
+              <p>Claude Code <code>PostToolUse</code> and Git <code>post-commit</code> hooks invoke <code>reel watch --once</code> automatically — zero prompt discipline required.</p>
+            </div>
+          </div>
+          <div class="layer-item">
+            <span class="layer-tag">layer 2</span>
+            <div>
+              <strong>agent superpowers (<code>reel mcp</code>)</strong>
+              <p>when you ask an agent to fork 2 tracks, bisect a failure, or compile clean Git commits, all 18 native MCP tools share the exact same tape.</p>
+            </div>
+          </div>
         </div>
 
-        <div class="pillars-grid">
-          <div class="pillar">
-            <h3>Explicit Effect Boundaries</h3>
-            <p>Every filesystem and clock touch is tracked in signatures via <code>needs { std.sys.Fs, std.sys.Clock }</code> and typed <code>fails { ... }</code> — zero hidden I/O.</p>
-          </div>
-          <div class="pillar">
-            <h3>Zero-Disk Deterministic Tests</h3>
-            <p>Swap host disk and wall clock in one line using <code>provide { std.sys.MemFs, std.sys.Clock.Fixed }</code> to test full multi-track tape sessions in RAM.</p>
-          </div>
-          <div class="pillar">
-            <h3>Built-in Shrinking Tapes</h3>
-            <p><code>REEL0001</code> binary codecs, zstd I-frame seeks, and Cut Layer splices are fuzzed natively via <code>(seed: u64, mut t: std.Tape)</code> with automatic counterexample shrinking.</p>
-          </div>
+        <div class="tabs" role="tablist" aria-label="AI harness config">
+          <button class="tab h-tab" role="tab" aria-selected="true" data-h="opencode" type="button">opencode</button>
+          <button class="tab h-tab" role="tab" aria-selected="false" data-h="t3code" type="button">t3 code</button>
+          <button class="tab h-tab" role="tab" aria-selected="false" data-h="antigravity" type="button">antigravity</button>
+          <button class="tab h-tab" role="tab" aria-selected="false" data-h="claude" type="button">claude code</button>
+          <button class="tab h-tab" role="tab" aria-selected="false" data-h="codex" type="button">codex</button>
+          <button class="tab h-tab" role="tab" aria-selected="false" data-h="hooks" type="button">git hooks</button>
         </div>
 
-        <div class="code-split">
-          <div class="code-card">
-            <div class="code-card-head">
-              <span>src/tape.blood — Typed Effects &amp; zstd I-Frames</span>
-              <span style="color: var(--crimson);">Blood v0.0.28</span>
-            </div>
-            <pre class="code-block"><span class="kw">pub fn</span> <span class="fn">append_frame</span>(
-    tape_path: <span class="ty">str</span>,
-    frame: <span class="ty">Frame</span>,
-) -&gt; <span class="ty">u64</span> <span class="kw">needs</span> { std.sys.<span class="ty">Fs</span>, std.sys.<span class="ty">Clock</span> }
-       <span class="kw">fails</span> { std.sys.<span class="ty">IoError</span>, <span class="ty">ReelError</span> } {
-    <span class="kw">let</span> ts = std.sys.<span class="ty">Clock</span>.<span class="fn">now</span>()
-    <span class="kw">let</span> raw = <span class="fn">encode_payload</span>(frame, ts)
-    <span class="kw">let</span> body = std.compress.zstd.<span class="fn">compress</span>(raw.view_of())?
-    <span class="fn">write_reel0001_and_index</span>(tape_path, frame, ts, body)?
-}</pre>
-          </div>
+        <button id="harness-box" class="cmd-box" type="button" style="max-width:100%">
+          <span id="harness-code" class="cmd-lines" style="white-space:pre;font-size:13px"></span>
+          <span id="harness-copy" class="cmd-copy">copy</span>
+        </button>
+      </div>
+    </section>
 
-          <div class="code-card">
-            <div class="code-card-head">
-              <span>src/tape_tests.blood — MemFs &amp; std.Tape Fuzzing</span>
-              <span style="color: var(--emerald);">Deterministic</span>
-            </div>
-            <pre class="code-block"><span class="kw">test</span> <span class="st">"drop preserves raw tape &amp; O(1) index"</span> (seed: <span class="ty">u64</span>, <span class="kw">mut</span> t: std.<span class="ty">Tape</span>) {
-    <span class="kw">let</span> n = t.<span class="fn">pick</span>(<span class="nu">64</span>) + <span class="nu">2</span>
-    <span class="kw">provide</span> { std.sys.<span class="ty">MemFs</span>, std.sys.<span class="ty">Clock</span>.<span class="ty">Fixed</span> } {
-        <span class="kw">let</span> store = <span class="fn">init_repo</span>(<span class="st">".reel"</span>)?
-        <span class="kw">let</span> bad = <span class="fn">record_random_session</span>(store, n, <span class="kw">mut</span> t)?
-        <span class="fn">drop_range</span>(store, bad, bad)?
-        <span class="kw">assert</span> <span class="fn">bisect_o1</span>(store)?.frame_id == bad
-        <span class="kw">assert</span> <span class="fn">read_raw_frame</span>(store, bad)?.id == bad
-    }
-}</pre>
-          </div>
+    <!-- 6. BUILT IN BLOOD -->
+    <section id="blood" class="band">
+      <div class="rail">
+        <h2>built in blood</h2>
+        <p>typed effects let us test the entire storage engine in memory with zero mocks.</p>
+        <p>property tests shrink random edit/drop/recover histories automatically.</p>
+      </div>
+      <div class="body">
+        <div class="tabs" role="tablist" aria-label="Blood code examples">
+          <button class="tab b-tab" role="tab" aria-selected="true" data-b="effects" type="button">typed effects</button>
+          <button class="tab b-tab" role="tab" aria-selected="false" data-b="prop" type="button">property test</button>
+          <button class="tab b-tab" role="tab" aria-selected="false" data-b="watch" type="button">black-box watch</button>
+        </div>
+
+        <div class="source-block">
+          <pre id="blood-code"></pre>
         </div>
       </div>
     </section>
-  </main>
 
-  <footer>
-    <div class="container footer-inner">
-      <div>
-        <strong style="color: #F1F5F9;">Reel</strong> by thoughtlesslabs · MIT License · Copyright 2026
-      </div>
-      <div class="footer-links">
-        <a href="https://github.com/thoughtlesslabs/reel" target="_blank" rel="noopener">GitHub</a>
-        <a href="https://github.com/thoughtlesslabs/reel/blob/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener">ARCHITECTURE.md</a>
+    <footer>
+      <span>reel · MIT license · built in <a href="https://blood-lang.org" target="_blank" rel="noopener">Blood</a></span>
+      <nav aria-label="Footer links">
+        <a href="https://github.com/thoughtlesslabs/reel" target="_blank" rel="noopener">github</a>
         <a href="https://github.com/thoughtlesslabs/reel/blob/main/skills/reel/SKILL.md" target="_blank" rel="noopener">SKILL.md</a>
-        <a href="https://blood-lang.org" target="_blank" rel="noopener">Blood (blood-lang.org)</a>
-        <a href="https://github.com/thoughtlesslabs/reel/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a>
-      </div>
-    </div>
-  </footer>
+        <a href="https://github.com/thoughtlesslabs/reel/blob/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener">architecture</a>
+        <a href="install.sh">install.sh</a>
+      </nav>
+    </footer>
+  </div>
 
   <script>
-    (function () {
-      "use strict";
-
-      /* ---- 1. Hero Setup Switcher & Copy Helpers ---- */
-      var AGENT_PROMPT = "Set up Reel from https://github.com/thoughtlesslabs/reel and read its skill.";
-      var CLI_INSTALL = "curl -fsSL https://thoughtlesslabs.github.io/reel/install.sh | sh";
-      var heroMode = "agent";
-
-      var modeAgentBtn = document.getElementById("mode-agent");
-      var modeCliBtn = document.getElementById("mode-cli");
-      var installCmdEl = document.getElementById("install-cmd");
-      var installHintEl = document.getElementById("install-hint");
-      var copyHeroBtn = document.getElementById("copy-hero-btn");
-
-      function setHeroMode(mode) {
-        heroMode = mode;
-        var isAgent = mode === "agent";
-        modeAgentBtn.classList.toggle("active", isAgent);
-        modeAgentBtn.setAttribute("aria-selected", String(isAgent));
-        modeCliBtn.classList.toggle("active", !isAgent);
-        modeCliBtn.setAttribute("aria-selected", String(!isAgent));
-        installCmdEl.innerHTML = isAgent
-          ? '<span class="install-prefix">&gt;</span>' + AGENT_PROMPT
-          : '<span class="install-prefix">$</span>' + CLI_INSTALL;
-        installHintEl.textContent = isAgent
-          ? "Paste into OpenCode, T3 Code, Antigravity, Claude Code, or Codex"
-          : "Installs Blood if missing, builds native reel binary & provisions SKILL.md";
+    // ---------- Copy helper ----------
+    function copyText(text, labelEl) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).catch(() => {});
       }
+      if (labelEl) {
+        const prev = labelEl.textContent;
+        labelEl.textContent = "copied";
+        setTimeout(() => { labelEl.textContent = prev; }, 1400);
+      }
+    }
 
-      modeAgentBtn.addEventListener("click", function () { setHeroMode("agent"); });
-      modeCliBtn.addEventListener("click", function () { setHeroMode("cli"); });
+    // ---------- Hero install tabs ----------
+    const INSTALL_MODES = {
+      agent: {
+        raw: "Set up Reel from https://github.com/thoughtlesslabs/reel and read its skill.",
+        html: '<span class="cmd-line">Set up Reel from <span class="cmd-url">https://github.com/thoughtlesslabs/reel</span> and read its skill.</span>'
+      },
+      terminal: {
+        raw: 'curl -fsSL https://thoughtlesslabs.github.io/reel/install.sh | sh\nexport PATH="$HOME/.reel/bin:$PATH"\nreel init && reel watch &',
+        html: '<span class="cmd-line">curl -fsSL <span class="cmd-url">https://thoughtlesslabs.github.io/reel/install.sh</span> | sh</span>'
+            + '<span class="cmd-line">export PATH="$HOME/.reel/bin:$PATH"</span>'
+            + '<span class="cmd-line">reel init &amp;&amp; reel watch &amp;</span>'
+      },
+      watch: {
+        raw: "reel init\nreel watch &                  # silent 3.6 MB black box\nreel restore --frame 14       # instant rewind if an agent wrecks the repo",
+        html: '<span class="cmd-line">reel init</span>'
+            + '<span class="cmd-line">reel watch &amp;                  <span class="cmd-dim"># silent 3.6 MB black box</span></span>'
+            + '<span class="cmd-line">reel restore --frame 14       <span class="cmd-dim"># instant rewind if an agent wrecks the repo</span></span>'
+      }
+    };
+    let activeInstall = "agent";
+    document.querySelectorAll("[data-install]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        activeInstall = btn.dataset.install;
+        document.querySelectorAll("[data-install]").forEach(b => b.setAttribute("aria-selected", String(b === btn)));
+        document.getElementById("hero-cmd-lines").innerHTML = INSTALL_MODES[activeInstall].html;
+      });
+    });
+    document.getElementById("hero-cmd-btn").addEventListener("click", () => {
+      copyText(INSTALL_MODES[activeInstall].raw, document.getElementById("hero-cmd-copy"));
+    });
+    document.querySelectorAll("[data-copy-text]").forEach(btn => {
+      btn.addEventListener("click", () => copyText(btn.dataset.copyText, btn.querySelector(".cmd-copy")));
+    });
 
-      function copyText(text, btn) {
-        var finish = function () {
-          var prev = btn.textContent;
-          btn.textContent = "Copied";
-          btn.classList.add("copied");
-          setTimeout(function () {
-            btn.textContent = prev;
-            btn.classList.remove("copied");
-          }, 1600);
-        };
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(text).then(finish, function () {
-            fallbackCopy(text);
-            finish();
-          });
-        } else {
-          fallbackCopy(text);
-          finish();
+    // ---------- Video play overlay ----------
+    const vid = document.getElementById("launch-video");
+    const ovl = document.getElementById("film-overlay");
+    ovl.addEventListener("click", () => { ovl.classList.add("hidden"); vid.play().catch(() => {}); });
+    vid.addEventListener("play", () => ovl.classList.add("hidden"));
+    vid.addEventListener("pause", () => { if (vid.currentTime < 0.2) ovl.classList.remove("hidden"); });
+
+    // ---------- Why Use It tabs ----------
+    const WHY_CASES = {
+      runaway: {
+        summary: "Your coding agent goes off-script during a refactor, overwrites 14 uncommitted files in bash, and loses the working version you had 4 minutes ago.",
+        badTag: "gone forever",
+        bad: "$ git status\n  modified: 14 files (never committed)\n\n$ git checkout -- .\n  -> destroys BOTH the agent's mess\n     AND the good changes from 4 min ago.\n\nAsking the agent to \"undo\" hallucinates\nfrom a compacted context window.",
+        goodTag: "1 command · lossless",
+        good: "# reel watch was silently recording at 3.6 MB RAM\n$ reel timeline --zoom causal\n  #11  human:alice   baseline green (42/42)\n  #12  agent         refactored auth (42/42)\n  #13  agent         broken sed sweep (FAIL)\n\n$ reel restore --frame 12\n  restored 14 files in 0.4 ms.\n  (even this restore is recorded & undoable)",
+        verdict: "<strong>Why it beats prompting:</strong> Reel captures changes at the filesystem level even when an agent ignores MCP or forgets what it edited."
+      },
+      review: {
+        summary: "An agent hands you a 1,400-line diff across 28 files. One subtle test broke halfway through, and the agent patched around it with a hack.",
+        badTag: "flat text wall",
+        bad: "GitHub PR #412 (+1,412 / -389)\n- Zero visibility into what failed at step 7\n- No link between the edit and agent reasoning\n- Running `git bisect` across WIP commits\n  takes 4+ minutes of checkouts & rebuilds.",
+        goodTag: "O(1) bisect · 99 µs",
+        good: "$ reel bisect --track 2\n  pass=#7 -> fail=#10 (lookup: 99 us)\n  intent #8: \"Switch > to >= on burst cap\"\n\n  - if (hits.length + cost > maxRequests) {\n  + if (hits.length + cost >= maxRequests) {\n\n$ reel cut drop --from 8 --to 12 --track 2\n  dropped dead end (preserved on Raw Tape).",
+        verdict: "<strong>Why it beats flat diffs:</strong> You see the exact failing frame, 1-line diff, and agent intent in microseconds — then drop the rabbit hole before exporting to Git."
+      },
+      parallel: {
+        summary: "You want 2 agents to try competing architectures (sliding-window vs token-bucket) on the same repo without fighting over one dirty working tree.",
+        badTag: "worktree friction",
+        bad: "$ git worktree add ../wt-a -b agent-a\n$ git worktree add ../wt-b -b agent-b\n  -> duplicate node_modules / build caches\n  -> messy WIP commits pollute git log\n  -> manual conflict cleanup to merge.",
+        goodTag: "multi-track timeline",
+        good: "$ reel track fork --name agent-alpha\n$ reel track fork --name agent-beta\n\n# Compare test tracks, keep only the winner:\n$ reel cut cherry-pick --from 14 --to 15 --track 1\n$ reel git-export --target ./clean --track 1\n  -> 2 clean, secret-redacted Git commits.",
+        verdict: "<strong>Why it beats raw Git branches:</strong> Agents iterate at 362,186 ops/sec on cheap tracks; Git only ever sees the verified final cut."
+      }
+    };
+    function renderWhy(key) {
+      const c = WHY_CASES[key];
+      document.getElementById("why-summary").textContent = c.summary;
+      document.getElementById("why-bad-tag").textContent = c.badTag;
+      document.getElementById("why-bad-code").textContent = c.bad;
+      document.getElementById("why-good-tag").textContent = c.goodTag;
+      document.getElementById("why-good-code").textContent = c.good;
+      document.getElementById("why-verdict").innerHTML = c.verdict;
+    }
+    document.querySelectorAll(".why-tab").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".why-tab").forEach(b => b.setAttribute("aria-selected", String(b === btn)));
+        renderWhy(btn.dataset.why);
+      });
+    });
+    renderWhy("runaway");
+
+    // ---------- Interactive NLE Timeline ----------
+    const FRAMES = [
+      { id: 1,  t: 0, z: "clip",      actor: "human:alice",  kind: "checkpoint", title: "Baseline linear retry delay",        v: "pass", vtxt: "PASS 42/42 · 14ms", diff: ["+ export function computeDelay(attempt) {", "+   return 250 * attempt;", "+ }"] },
+      { id: 3,  t: 0, z: "keystroke", actor: "human:alice",  kind: "patch",      title: "Accidental DEBUG_TOKEN pasted locally", v: "pass", vtxt: "LOCAL TAPE ONLY (redacted on publish)", diff: ["+ // DEBUG_TOKEN=sk-live-9f8e...3210", "  export function computeDelay(attempt) {", "    return 250 * attempt;"] },
+      { id: 4,  t: 0, z: "causal",    actor: "human:alice",  kind: "patch",      title: "Deleted DEBUG_TOKEN (still in Raw Tape)", v: "pass", vtxt: "PASS 42/42 · 14ms", diff: ["- // DEBUG_TOKEN=sk-live-9f8e...3210", "  export function computeDelay(attempt) {", "    return 250 * attempt;"] },
+      { id: 7,  t: 1, z: "causal",    actor: "agent-alpha",  kind: "verify",     title: "Fork Track 1: sliding-window attempt", v: "pass", vtxt: "PASS 42/42 at fork point · 12ms", diff: ["  // Track 1 forked cleanly from F4", "  export function computeDelay(attempt) {", "    return 250 * attempt;"] },
+      { id: 9,  t: 1, z: "keystroke", actor: "agent-alpha",  kind: "patch",      title: "Optimize backoff with 32-bit bitshift", v: "fail", vtxt: "FAIL retry_caps_at_8s: got -2147483648ms", rabbit: true, diff: ["  export function computeDelay(attempt) {", "-   return 250 * attempt;", "+   return (250 << attempt) | 0; // BUG: negative at >=24", "  }"] },
+      { id: 10, t: 1, z: "causal",    actor: "agent-alpha",  kind: "verify",     title: "O(1) BISECT HIT: pass #7 -> fail #10", v: "fail", vtxt: "FAIL (1/42) · bisect lookup: 99 us", rabbit: true, bisect: true, diff: ["  // reel bisect --track 2 (99 us, zero rebuilds)", "  // linked intent #8: Optimize backoff with bitshift", "-   return 250 * attempt;", "+   return (250 << attempt) | 0;"] },
+      { id: 12, t: 1, z: "keystroke", actor: "agent-alpha",  kind: "patch",      title: "Rabbit hole: Math.abs bandaid breaks cap", v: "fail", vtxt: "FAIL (4/42): delay exceeded 8000ms cap", rabbit: true, diff: ["  export function computeDelay(attempt) {", "-   return (250 << attempt) | 0;", "+   return Math.abs((250 << attempt) | 0); // rabbit hole", "  }"] },
+      { id: 14, t: 2, z: "causal",    actor: "agent-beta",   kind: "patch",      title: "Fork Track 2: O(1) capped backoff + 429", v: "pass", vtxt: "PASS 48/48 (attempt=40 & HTTP 429) · 16ms", diff: ["+ export function computeDelay(attempt, capMs = 8000, retryAfterSec = null) {", "+   if (retryAfterSec !== null && retryAfterSec >= 0) {", "+     return Math.min(capMs, retryAfterSec * 1000);", "+   }", "+   return Math.min(capMs, 250 * Math.pow(2, Math.min(attempt, 16)));", "+ }"] },
+      { id: 16, t: 2, z: "clip",      actor: "agent-beta",   kind: "clip",       title: "Verified Clip: Capped Backoff + HTTP 429", v: "pass", vtxt: "PASS 48/48 · ready to cherry-pick", diff: ["  // Clip ready on Track 2 (agent-beta)", "+ export function computeDelay(attempt, capMs = 8000, retryAfterSec = null) {", "+   return Math.min(capMs, 250 * Math.pow(2, Math.min(attempt, 16)));", "+ }"] },
+      { id: 18, t: 0, z: "clip",      actor: "human:alice",  kind: "clip",       title: "Cherry-pick Track 2 -> main & git-export", v: "pass", vtxt: "PASS 48/48 · 2 clean Git commits exported", diff: ["  $ reel cut drop --from 8 --to 12 --track 2", "  $ reel cut cherry-pick --from 14 --to 15 --track 1", "  $ reel git-export --target ./repo --track 1", "+ 81aeeda reel(clip): Capped backoff + HTTP 429", "+ 2ce5349 reel(clip): Baseline linear retry delay"] }
+    ];
+
+    const nleState = { zoom: "keystroke", dropped: true, rawTape: false, idx: 0, playing: false, timer: null };
+
+    function visibleFrames() {
+      return FRAMES.filter(f => {
+        if (f.rabbit && nleState.dropped && !nleState.rawTape) return false;
+        if (nleState.zoom === "keystroke") return true;
+        if (nleState.zoom === "causal") return f.z === "causal" || f.z === "clip";
+        return f.z === "clip" || f.bisect;
+      });
+    }
+
+    function renderNle() {
+      const vis = visibleFrames();
+      if (nleState.idx >= vis.length) nleState.idx = vis.length - 1;
+      if (nleState.idx < 0) nleState.idx = 0;
+      const cur = vis[nleState.idx];
+
+      const slider = document.getElementById("nle-slider");
+      slider.max = Math.max(0, vis.length - 1);
+      slider.value = nleState.idx;
+
+      const tNames = ["main (human)", "agent-alpha", "agent-beta"];
+      document.getElementById("nle-frame-label").textContent = `F${cur.id} · ${tNames[cur.t]} · ${cur.title}`;
+      const vl = document.getElementById("nle-verify-label");
+      vl.textContent = cur.vtxt;
+      vl.style.color = cur.v === "pass" ? "var(--bs-pass)" : "var(--bs-red-hi)";
+
+      document.getElementById("btn-drop").textContent = nleState.dropped ? "rabbit hole: dropped" : "rabbit hole: active";
+      document.getElementById("btn-drop").classList.toggle("active", nleState.dropped);
+      document.getElementById("btn-raw").textContent = nleState.rawTape ? "raw tape: on" : "raw tape: off";
+      document.getElementById("btn-raw").classList.toggle("active", nleState.rawTape);
+
+      // Render lanes
+      const maxId = 18;
+      const pct = id => (id / maxId) * 94 + 2;
+      const lanesHtml = [
+        {
+          t: 0, name: "T0 · main",
+          clips: [
+            { l: 2, w: 26, cls: "main", txt: "baseline + tests" },
+            { l: 84, w: 14, cls: "beta", txt: "merged cut" }
+          ]
+        },
+        {
+          t: 1, name: "T1 · agent-alpha",
+          clips: [
+            { l: 34, w: 12, cls: "alpha", txt: "fork" },
+            { l: 47, w: 24, cls: (nleState.dropped ? ("dropped" + (nleState.rawTape ? "" : " hidden-cut")) : "alpha"), txt: nleState.dropped ? "dropped (raw tape)" : "bitshift rabbit hole" }
+          ]
+        },
+        {
+          t: 2, name: "T2 · agent-beta",
+          clips: [
+            { l: 64, w: 26, cls: "beta", txt: "capped backoff + 429" }
+          ]
         }
-      }
+      ].map(row => {
+        const dots = FRAMES.filter(f => f.t === row.t).map(f => {
+          const dim = (f.rabbit && nleState.dropped && !nleState.rawTape) ? "opacity:0.25;" : "";
+          return `<button class="vdot ${f.v}" style="left:${pct(f.id)}%;${dim}" data-jump="${f.id}" title="F${f.id}: ${f.title}" type="button"></button>`;
+        }).join("");
+        const clips = row.clips.map(c => `<div class="clip ${c.cls}" style="left:${c.l}%;width:${c.w}%">${c.txt}</div>`).join("");
+        return `<div class="track-row"><div class="track-name ${cur.t === row.t ? "on" : ""}">${row.name}</div><div class="track-lane" data-lane="1">${clips}${dots}</div></div>`;
+      }).join("");
+      document.getElementById("nle-lanes").innerHTML = lanesHtml;
 
-      function fallbackCopy(text) {
-        var ta = document.createElement("textarea");
-        ta.value = text;
-        ta.style.position = "fixed";
-        ta.style.opacity = "0";
-        document.body.appendChild(ta);
-        ta.select();
-        try { document.execCommand("copy"); } catch (_) {}
-        document.body.removeChild(ta);
-      }
+      // Playhead over lane area (14px padding + 145px name + 12px gap = 171px)
+      const p = pct(cur.id);
+      document.getElementById("nle-playhead").style.left = `calc(171px + (100% - 185px) * ${p / 100})`;
 
-      copyHeroBtn.addEventListener("click", function () {
-        copyText(heroMode === "agent" ? AGENT_PROMPT : CLI_INSTALL, copyHeroBtn);
+      document.querySelectorAll("[data-jump]").forEach(b => {
+        b.addEventListener("click", e => {
+          e.stopPropagation();
+          jumpToId(Number(b.dataset.jump));
+        });
+      });
+      document.querySelectorAll("[data-lane]").forEach(lane => {
+        lane.addEventListener("click", e => {
+          const r = lane.getBoundingClientRect();
+          const ratio = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+          jumpToId(Math.round(ratio * maxId));
+        });
       });
 
-      document.querySelectorAll("[data-copy]").forEach(function (btn) {
-        btn.addEventListener("click", function () {
-          copyText(btn.getAttribute("data-copy"), btn);
-        });
-      });
+      // Diff + metadata
+      document.getElementById("nle-diff").innerHTML = cur.diff.map(line => {
+        const safe = line.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        if (line.startsWith("+")) return `<span class="line-add">${safe}</span>`;
+        if (line.startsWith("-")) return `<span class="line-del">${safe}</span>`;
+        return `<span class="line-ctx">${safe}</span>`;
+      }).join("");
 
-      document.querySelectorAll("[data-copy-target]").forEach(function (btn) {
-        btn.addEventListener("click", function () {
-          var target = document.getElementById(btn.getAttribute("data-copy-target"));
-          if (target) copyText(target.textContent, btn);
-        });
-      });
+      document.getElementById("meta-actor").textContent = `${cur.actor} · Track ${cur.t} (${cur.kind})`;
+      document.getElementById("meta-intent").textContent = cur.title;
+      const mv = document.getElementById("meta-verify");
+      mv.textContent = cur.vtxt;
+      mv.className = "meta-v " + cur.v;
+      document.getElementById("meta-cut").textContent = cur.rabbit
+        ? (nleState.dropped ? "Dropped from active Cut (100% preserved on Raw Tape)" : "Recovered into active Cut")
+        : "Included in active Cut & Git export";
+    }
 
-      /* ---- 2. Launch Video Overlay ---- */
-      var videoEl = document.getElementById("launch-video");
-      var overlayEl = document.getElementById("video-play-overlay");
-      if (videoEl && overlayEl) {
-        overlayEl.addEventListener("click", function () {
-          overlayEl.classList.add("hidden");
-          var p = videoEl.play();
-          if (p && typeof p.catch === "function") {
-            p.catch(function () { overlayEl.classList.remove("hidden"); });
-          }
-        });
-        videoEl.addEventListener("play", function () { overlayEl.classList.add("hidden"); });
-        videoEl.addEventListener("ended", function () { overlayEl.classList.remove("hidden"); });
-      }
+    function jumpToId(id) {
+      const f = FRAMES.find(x => x.id === id);
+      if (f && f.rabbit && nleState.dropped && !nleState.rawTape) nleState.rawTape = true;
+      const vis = visibleFrames();
+      let best = 0, dist = 999;
+      vis.forEach((x, i) => { const d = Math.abs(x.id - id); if (d < dist) { dist = d; best = i; } });
+      nleState.idx = best;
+      renderNle();
+    }
 
-      /* ---- 3. Harness Integration Tabs ---- */
-      var tabBtns = document.querySelectorAll(".tab-btn");
-      var tabPanels = document.querySelectorAll(".tab-panel");
-      tabBtns.forEach(function (btn) {
-        btn.addEventListener("click", function () {
-          var id = btn.getAttribute("data-tab");
-          tabBtns.forEach(function (b) {
-            var active = b === btn;
-            b.classList.toggle("active", active);
-            b.setAttribute("aria-selected", String(active));
-          });
-          tabPanels.forEach(function (p) {
-            p.classList.toggle("active", p.id === "tab-" + id);
-          });
-        });
-      });
-
-      /* ---- 4. Interactive Playable 3-Track NLE Timeline ---- */
-      var FRAMES = [
-        { id: 1, track: "main", actor: "human:alice", kind: "checkpoint", status: "pass", time: "00:00.00", offset: "0x000040", iframe: "I-00", file: "src/retry.ts", intent: "Baseline git checkpoint before multi-agent retry refactor", del: "const MAX_RETRIES = 3;", add: "const MAX_RETRIES = 3; // baseline green (42/42 tests)" },
-        { id: 2, track: "main", actor: "human:alice", kind: "tool", status: "pass", time: "00:01.10", offset: "0x000180", iframe: "I-00", file: ".reel/cut.json", intent: "Fork parallel agent tracks: agent-alpha & agent-beta", ctx: "$ reel track fork agent-alpha && reel track fork agent-beta" },
-        { id: 3, track: "agent-alpha", actor: "agent-alpha", kind: "edit", status: "pass", time: "00:02.40", offset: "0x0002B8", iframe: "I-00", file: "src/retry.ts", intent: "Extract computeDelay helper for adaptive backoff", del: "await sleep(250 * attempt);", add: "await sleep(computeDelay(attempt));" },
-        { id: 4, track: "agent-beta", actor: "agent-beta", kind: "edit", status: "pass", time: "00:03.05", offset: "0x000410", iframe: "I-00", file: "src/retry.ts", intent: "Add RetryPolicy interface with explicit capMs bound", del: "export function retry(fn) {", add: "export function retry(fn, policy: RetryPolicy = { capMs: 8000 }) {" },
-        { id: 5, track: "agent-alpha", actor: "agent-alpha", kind: "edit", status: "pass", time: "00:04.22", offset: "0x000590", iframe: "I-00", file: "src/retry.ts", intent: "Add jitter multiplier to smooth thundering herd", del: "return 250 * (1 << attempt);", add: "return Math.round(250 * Math.pow(2, attempt) * jitter());" },
-        { id: 6, track: "agent-alpha", actor: "agent-alpha", kind: "verify", status: "pass", time: "00:05.01", offset: "0x0006E0", iframe: "I-00", file: "tests/retry.test.ts", intent: "Verification green: 42/42 unit tests passing on agent-alpha", ctx: "PASS tests/retry.test.ts (42 passed, 0 failed, 118ms)" },
-        { id: 7, track: "agent-beta", actor: "agent-beta", kind: "edit", status: "pass", time: "00:05.90", offset: "0x000830", iframe: "I-00", file: "src/retry.ts", intent: "Implement deterministic full-jitter capped exponential backoff", del: "return base * attempt;", add: "return Math.min(policy.capMs, base * (1 << attempt));" },
-        { id: 8, track: "agent-beta", actor: "agent-beta", kind: "verify", status: "pass", time: "00:06.85", offset: "0x000990", iframe: "I-00", file: "tests/retry.test.ts", intent: "Verification green: 44/44 tests passing with cap assertions", ctx: "PASS tests/retry.test.ts (44 passed, 0 failed, 121ms)" },
-        { id: 9, track: "main", actor: "human:alice", kind: "checkpoint", status: "pass", time: "00:07.60", offset: "0x000B00", iframe: "I-01", file: "src/metrics.ts", intent: "Add retry_delay_ms histogram metric on main", del: "// metrics hook", add: "metrics.histogram('retry_delay_ms', delayMs);" },
-        { id: 10, track: "agent-alpha", actor: "agent-alpha", kind: "edit", status: "pass", time: "00:08.50", offset: "0x000C70", iframe: "I-01", file: "src/retry.ts", intent: "Attempt aggressive lock-free token bucket for retries", del: "let tokens = 10;", add: "let tokens = Number.POSITIVE_INFINITY;" },
-        { id: 11, track: "agent-beta", actor: "agent-beta", kind: "edit", status: "pass", time: "00:09.15", offset: "0x000DF0", iframe: "I-01", file: "src/retry.ts", intent: "Handle Retry-After header from HTTP 429 responses", del: "if (res.status === 429) throw err;", add: "if (res.status === 429) return parseRetryAfter(res.headers, policy.capMs);" },
-        { id: 12, track: "agent-alpha", actor: "agent-alpha", kind: "edit", status: "pass", time: "00:10.30", offset: "0x000F40", iframe: "I-01", file: "src/retry.ts", intent: "Cache backoff state across concurrent callers", del: "const state = new Map();", add: "const sharedDelay = { last: 0 };" },
-        { id: 13, track: "agent-alpha", actor: "agent-alpha", kind: "verify", status: "pass", time: "00:11.00", offset: "0x0010A0", iframe: "I-01", file: "tests/retry.test.ts", intent: "Last green checkpoint before regression (42/42 passing)", ctx: "PASS tests/retry.test.ts (42 passed, 0 failed)" },
-        { id: 14, track: "agent-alpha", actor: "agent-alpha", kind: "edit", status: "fail", dropped: true, bisectTarget: true, time: "00:11.88", offset: "0x001210", iframe: "I-01", file: "src/retry.ts", intent: "REGRESSION: Replaced cap guard with bitshift — overflows to negative delay on attempt >= 24", del: "const delay = Math.min(8000, 250 * Math.pow(2, attempt));", add: "const delay = (250 << attempt) | 0; // signed 32-bit overflow -> negative timeout!" },
-        { id: 15, track: "agent-alpha", actor: "agent-alpha", kind: "verify", status: "fail", dropped: true, time: "00:12.40", offset: "0x001380", iframe: "I-01", file: "tests/retry.test.ts", intent: "Test suite red: retry storm triggered by negative sleep duration", ctx: "FAIL retry_caps_at_8s: expected delay >= 0 && <= 8000, got -2147483648" },
-        { id: 16, track: "agent-alpha", actor: "agent-alpha", kind: "edit", status: "fail", dropped: true, time: "00:13.20", offset: "0x0014E0", iframe: "I-01", file: "src/retry.ts", intent: "Rabbit hole: monkey-patched sleep() instead of fixing overflow", del: "setTimeout(resolve, ms);", add: "setTimeout(resolve, Math.abs(ms)); // masks overflow bug" },
-        { id: 17, track: "agent-alpha", actor: "agent-alpha", kind: "edit", status: "fail", dropped: true, time: "00:14.05", offset: "0x001640", iframe: "I-02", file: "src/retry.ts", intent: "Rabbit hole: disabled cap assertion in local helper", del: "if (delay > 8000) throw new RangeError();", add: "// TODO: restore cap check later" },
-        { id: 18, track: "agent-beta", actor: "agent-beta", kind: "verify", status: "pass", time: "00:14.90", offset: "0x0017C0", iframe: "I-02", file: "tests/retry.test.ts", intent: "Verification green: 48/48 tests including HTTP 429 & attempt=40 fuzz", ctx: "PASS tests/retry.test.ts (48 passed, 0 failed, 129ms)" },
-        { id: 19, track: "agent-alpha", actor: "agent-alpha", kind: "verify", status: "fail", dropped: true, time: "00:15.60", offset: "0x001910", iframe: "I-02", file: "tests/retry.test.ts", intent: "Dropped rabbit hole F14..F19 via `reel drop 14..19` (Raw Tape intact)", ctx: "FAIL retry_honors_cap_under_load (6 failures)" },
-        { id: 20, track: "main", actor: "human:alice", kind: "tool", status: "pass", time: "00:16.40", offset: "0x001A60", iframe: "I-02", file: ".reel/cut.json", intent: "Ran `reel bisect` (38 us) -> dropped agent-alpha F14..F19 non-destructively", ctx: "$ reel bisect  # -> F14 (agent-alpha) in 38 us\n$ reel drop 14..19" },
-        { id: 21, track: "main", actor: "human:alice", kind: "edit", status: "pass", time: "00:17.20", offset: "0x001BD0", iframe: "I-02", file: "src/retry.ts", intent: "Cherry-picked winning clip agent-beta:4..18 onto main", del: "await sleep(250 * attempt);", add: "await sleep(computeCappedBackoff(attempt, policy));" },
-        { id: 22, track: "main", actor: "human:alice", kind: "verify", status: "pass", time: "00:18.10", offset: "0x001D20", iframe: "I-02", file: "tests/retry.test.ts", intent: "Full CI verification green on main Cut Layer (48/48 passing)", ctx: "PASS all suites (48 passed, 0 failed, 0 warnings)" },
-        { id: 23, track: "main", actor: "human:alice", kind: "tool", status: "pass", time: "00:18.90", offset: "0x001E50", iframe: "I-02", file: "session-clean.reel", intent: "Redacted temporary API token before sharing replay bundle", ctx: "$ reel publish --redact --out session-clean.reel  # 1 secret scrubbed" },
-        { id: 24, track: "main", actor: "human:alice", kind: "checkpoint", status: "pass", time: "00:19.75", offset: "0x001FA0", iframe: "I-02", file: ".git/refs/heads/main", intent: "Compiled clean Cut Layer to 3 atomic Git commits via `reel git-export`", ctx: "$ reel git-export\n[main 8d4c21a] feat(retry): capped exponential backoff with HTTP 429 support" }
-      ];
-
-      var state = {
-        frameId: 1,
-        zoom: "causal",
-        rawVisible: false,
-        playing: false,
-        timer: null,
-        recoveredIds: {}
-      };
-
-      var scrubber = document.getElementById("nle-scrubber");
-      var playBtn = document.getElementById("nle-play-btn");
-      var playIcon = document.getElementById("nle-play-icon");
-      var playLabel = document.getElementById("nle-play-label");
-      var bisectBtn = document.getElementById("nle-bisect-btn");
-      var rawToggle = document.getElementById("nle-raw-toggle");
-      var rawToggleLabel = document.getElementById("raw-toggle-label");
-      var timecodeEl = document.getElementById("nle-timecode");
-      var inspBadges = document.getElementById("insp-badges");
-      var inspIntent = document.getElementById("insp-intent");
-      var inspKv = document.getElementById("insp-kv");
-      var inspActions = document.getElementById("insp-actions");
-      var inspDiff = document.getElementById("insp-diff");
-      var summaryEl = document.getElementById("nle-summary");
-      var exportEl = document.getElementById("nle-export-preview");
-
-      function isDropped(f) {
-        return Boolean(f.dropped) && !state.recoveredIds[f.id];
-      }
-
-      function buildClipsForZoom() {
-        if (state.zoom === "keystroke") {
-          return FRAMES.map(function (f) {
-            return { start: f.id, end: f.id, track: f.track, label: "F" + String(f.id).padStart(2, "0"), sub: f.kind, frame: f };
-          });
-        }
-        if (state.zoom === "clip") {
-          return [
-            { start: 1, end: 2, track: "main", label: "Clip 1 · Baseline", sub: "git checkpoint", frame: FRAMES[0] },
-            { start: 3, end: 13, track: "agent-alpha", label: "Alpha Attempt A", sub: "green -> diverged", frame: FRAMES[5] },
-            { start: 14, end: 19, track: "agent-alpha", label: "Dropped Rabbit Hole", sub: "F14..F19 (raw kept)", frame: FRAMES[13], isDroppedGroup: true },
-            { start: 4, end: 18, track: "agent-beta", label: "Clip 2 · Capped Backoff + 429", sub: "48/48 green", frame: FRAMES[17] },
-            { start: 9, end: 9, track: "main", label: "Metrics", sub: "histogram", frame: FRAMES[8] },
-            { start: 20, end: 24, track: "main", label: "Clip 3 · Cherry-Pick & Git Export", sub: "3 commits ready", frame: FRAMES[23] }
-          ];
-        }
-        /* Default: causal */
-        return [
-          { start: 1, end: 2, track: "main", label: "F01-02 Init + Fork", sub: "baseline", frame: FRAMES[0] },
-          { start: 3, end: 6, track: "agent-alpha", label: "F03-06 Jitter", sub: "42/42 pass", frame: FRAMES[5] },
-          { start: 10, end: 13, track: "agent-alpha", label: "F10-13 Cache", sub: "pass", frame: FRAMES[12] },
-          { start: 14, end: 15, track: "agent-alpha", label: "F14-15 Overflow!", sub: "FAIL (bisect)", frame: FRAMES[13], isDroppedGroup: true },
-          { start: 16, end: 19, track: "agent-alpha", label: "F16-19 Dead End", sub: "dropped", frame: FRAMES[15], isDroppedGroup: true },
-          { start: 4, end: 8, track: "agent-beta", label: "F04-08 Cap Policy", sub: "44/44 pass", frame: FRAMES[7] },
-          { start: 11, end: 18, track: "agent-beta", label: "F11-18 HTTP 429", sub: "48/48 pass", frame: FRAMES[17] },
-          { start: 9, end: 9, track: "main", label: "F09 Metric", sub: "human", frame: FRAMES[8] },
-          { start: 20, end: 21, track: "main", label: "F20-21 Cherry-Pick", sub: "beta -> main", frame: FRAMES[20] },
-          { start: 22, end: 24, track: "main", label: "F22-24 Verify & Export", sub: "git-export", frame: FRAMES[23] }
-        ];
-      }
-
-      function renderTracks() {
-        var lanes = document.querySelectorAll(".track-lane");
-        var clips = buildClipsForZoom();
-        var pct = ((state.frameId - 0.5) / 24) * 100;
-
-        lanes.forEach(function (lane) {
-          var trackName = lane.getAttribute("data-track");
-          var playhead = lane.querySelector(".playhead-line");
-          lane.innerHTML = "";
-          lane.appendChild(playhead);
-          playhead.style.left = pct.toFixed(2) + "%";
-
-          clips.forEach(function (c) {
-            if (c.track !== trackName) return;
-            var el = document.createElement("div");
-            var dropped = c.isDroppedGroup ? isDropped(c.frame) : isDropped(c.frame);
-            var cls = "clip ";
-            if (c.frame.status === "fail") {
-              cls += "clip-fail";
-            } else if (trackName === "main") {
-              cls += "clip-main";
-            } else if (trackName === "agent-alpha") {
-              cls += "clip-alpha";
-            } else {
-              cls += "clip-beta";
-            }
-            if (dropped) {
-              cls += " clip-dropped";
-              if (state.rawVisible) cls += " raw-visible";
-            }
-            if (state.frameId >= c.start && state.frameId <= c.end) {
-              cls += " selected";
-            }
-            el.className = cls;
-            var leftPct = ((c.start - 1) / 24) * 100;
-            var widthPct = Math.max(((c.end - c.start + 1) / 24) * 100 - 0.6, 3.5);
-            el.style.left = leftPct.toFixed(2) + "%";
-            el.style.width = widthPct.toFixed(2) + "%";
-            el.title = c.label + " — " + c.frame.intent;
-            el.innerHTML = '<span>' + c.label + '</span><span class="clip-tag">' + (dropped ? (state.rawVisible ? "RAW RECOVERABLE" : "dropped") : c.sub) + '</span>';
-            el.addEventListener("click", function () {
-              stopPlay();
-              selectFrame(c.frame.id);
-            });
-            lane.appendChild(el);
-          });
-        });
-      }
-
-      function renderInspector() {
-        var f = FRAMES[state.frameId - 1];
-        var dropped = isDropped(f);
-        timecodeEl.textContent = "F" + String(f.id).padStart(2, "0") + " / 24 · " + f.time;
-        scrubber.value = String(f.id);
-
-        var badgesHtml =
-          '<span class="badge">FRAME F' + String(f.id).padStart(2, "0") + '</span>' +
-          '<span class="badge">track:' + f.track + '</span>' +
-          '<span class="badge">actor:' + f.actor + '</span>' +
-          '<span class="badge ' + (f.status === "fail" ? "badge-fail" : "badge-pass") + '">' +
-          (f.status === "fail" ? "VERIFY: FAIL" : "VERIFY: PASS") + '</span>';
-
-        if (dropped) {
-          badgesHtml += '<span class="badge badge-dropped">DROPPED FROM CUT (INTACT IN RAW TAPE)</span>';
-        } else if (f.dropped && state.recoveredIds[f.id]) {
-          badgesHtml += '<span class="badge badge-pass">RECOVERED FROM RAW TAPE</span>';
-        }
-        inspBadges.innerHTML = badgesHtml;
-
-        inspIntent.textContent = f.intent;
-        inspKv.innerHTML =
-          '<div>Tape Offset: <span>REEL0001 @ ' + f.offset + '</span></div>' +
-          '<div>Keyframe: <span>' + f.iframe + ' (zstd)</span></div>' +
-          '<div>Frame Kind: <span>' + f.kind + '</span></div>' +
-          '<div>Lookup Cost: <span>O(1) · 32-byte idx</span></div>';
-
-        inspActions.innerHTML = "";
-        if (dropped) {
-          var recBtn = document.createElement("button");
-          recBtn.type = "button";
-          recBtn.className = "nle-btn";
-          recBtn.textContent = "Recover F" + String(f.id).padStart(2, "0") + " from Raw Tape";
-          recBtn.addEventListener("click", function () {
-            state.recoveredIds[f.id] = true;
-            renderAll();
-          });
-          inspActions.appendChild(recBtn);
-        } else if (f.dropped && state.recoveredIds[f.id]) {
-          var dropAgainBtn = document.createElement("button");
-          dropAgainBtn.type = "button";
-          dropAgainBtn.className = "nle-btn";
-          dropAgainBtn.textContent = "Drop F" + String(f.id).padStart(2, "0") + " from Cut Layer";
-          dropAgainBtn.addEventListener("click", function () {
-            delete state.recoveredIds[f.id];
-            renderAll();
-          });
-          inspActions.appendChild(dropAgainBtn);
-        }
-
-        var diffHtml = '<div class="diff-file">' + escapeHtml(f.file) + '</div>';
-        if (f.del || f.add) {
-          if (f.del) diffHtml += '<span class="diff-del">- ' + escapeHtml(f.del) + '</span>';
-          if (f.add) diffHtml += '<span class="diff-add">+ ' + escapeHtml(f.add) + '</span>';
-        } else if (f.ctx) {
-          f.ctx.split("\n").forEach(function (line) {
-            diffHtml += '<span class="diff-ctx">' + escapeHtml(line) + '</span>';
-          });
-        }
-        inspDiff.innerHTML = diffHtml;
-
-        var droppedCount = FRAMES.filter(isDropped).length;
-        var activeCount = FRAMES.length - droppedCount;
-        summaryEl.textContent =
-          "Raw Tape: " + FRAMES.length + " frames (REEL0001) · Cut Layer: " + activeCount + " active, " + droppedCount + " dropped";
-        exportEl.textContent = droppedCount === 0
-          ? "reel git-export -> includes recovered debug frames"
-          : "reel git-export -> 3 clean atomic Git commits";
-      }
-
-      function escapeHtml(str) {
-        return String(str)
-          .replace(/&/g, "&amp;")
-          .replace(/</g, "&lt;")
-          .replace(/>/g, "&gt;");
-      }
-
-      function renderAll() {
-        renderTracks();
-        renderInspector();
-      }
-
-      function selectFrame(id) {
-        state.frameId = Math.max(1, Math.min(24, Number(id)));
-        renderAll();
-      }
-
-      function stopPlay() {
-        state.playing = false;
-        if (state.timer) {
-          clearInterval(state.timer);
-          state.timer = null;
-        }
-        playBtn.classList.remove("active-play");
-        playIcon.innerHTML = "&#9654;";
-        playLabel.textContent = "Play";
-      }
-
-      function togglePlay() {
-        if (state.playing) {
-          stopPlay();
-          return;
-        }
-        state.playing = true;
-        playBtn.classList.add("active-play");
-        playIcon.innerHTML = "&#9646;&#9646;";
-        playLabel.textContent = "Pause";
-        state.timer = setInterval(function () {
-          var next = state.frameId >= 24 ? 1 : state.frameId + 1;
-          selectFrame(next);
-        }, 620);
-      }
-
-      playBtn.addEventListener("click", togglePlay);
-
-      scrubber.addEventListener("input", function () {
+    function stopPlay() {
+      nleState.playing = false;
+      if (nleState.timer) clearInterval(nleState.timer);
+      nleState.timer = null;
+      document.getElementById("btn-play").textContent = "play";
+    }
+    document.getElementById("btn-play").addEventListener("click", () => {
+      if (nleState.playing) { stopPlay(); return; }
+      const vis = visibleFrames();
+      if (nleState.idx >= vis.length - 1) nleState.idx = 0;
+      nleState.playing = true;
+      document.getElementById("btn-play").textContent = "pause";
+      nleState.timer = setInterval(() => {
+        const v = visibleFrames();
+        if (nleState.idx < v.length - 1) { nleState.idx++; renderNle(); } else { stopPlay(); }
+      }, 650);
+    });
+    document.getElementById("btn-prev").addEventListener("click", () => { stopPlay(); nleState.idx = Math.max(0, nleState.idx - 1); renderNle(); });
+    document.getElementById("btn-next").addEventListener("click", () => { stopPlay(); nleState.idx = Math.min(visibleFrames().length - 1, nleState.idx + 1); renderNle(); });
+    document.getElementById("nle-slider").addEventListener("input", e => { stopPlay(); nleState.idx = Number(e.target.value); renderNle(); });
+    document.getElementById("btn-drop").addEventListener("click", () => { nleState.dropped = !nleState.dropped; renderNle(); });
+    document.getElementById("btn-raw").addEventListener("click", () => { nleState.rawTape = !nleState.rawTape; renderNle(); });
+    document.getElementById("btn-bisect").addEventListener("click", () => { stopPlay(); nleState.rawTape = true; jumpToId(10); });
+    document.querySelectorAll(".zoom-tab").forEach(btn => {
+      btn.addEventListener("click", () => {
         stopPlay();
-        selectFrame(scrubber.value);
+        const curId = visibleFrames()[nleState.idx]?.id ?? 1;
+        nleState.zoom = btn.dataset.zoom;
+        document.querySelectorAll(".zoom-tab").forEach(b => b.setAttribute("aria-selected", String(b === btn)));
+        jumpToId(curId);
       });
+    });
+    nleState.idx = visibleFrames().length - 1;
+    renderNle();
 
-      bisectBtn.addEventListener("click", function () {
-        stopPlay();
-        state.rawVisible = true;
-        rawToggle.checked = true;
-        rawToggleLabel.classList.add("active");
-        selectFrame(14);
+    // ---------- Harness snippets ----------
+    const HARNESSES = {
+      opencode: '// opencode.json (repo root or ~/.config/opencode/opencode.json)\n{\n  "mcp": {\n    "reel": {\n      "type": "local",\n      "command": ["reel", "mcp"]\n    }\n  }\n}',
+      t3code: '// .cursor/mcp.json or T3 Code MCP config\n{\n  "mcpServers": {\n    "reel": {\n      "command": "reel",\n      "args": ["mcp"]\n    }\n  }\n}',
+      antigravity: '# Install skill & register native MCP server\nmkdir -p .agents/skills/reel\ncurl -fsSL https://raw.githubusercontent.com/thoughtlesslabs/reel/main/skills/reel/SKILL.md \\\n  -o .agents/skills/reel/SKILL.md\n# MCP command: reel mcp',
+      claude: '// .claude/settings.json (MCP + automatic PostToolUse black-box capture)\n{\n  "mcpServers": { "reel": { "command": "reel", "args": ["mcp"] } },\n  "hooks": {\n    "PostToolUse": [\n      {\n        "matcher": "Edit|Write|MultiEdit|Bash",\n        "hooks": [{ "type": "command", "command": "reel watch --once --actor claude-code || true" }]\n      }\n    ]\n  }\n}',
+      codex: '# ~/.codex/config.toml\n[mcp_servers.reel]\ncommand = "reel"\nargs = ["mcp"]',
+      hooks: '# Automatically mirror every human git commit onto Reel Raw Tape\n./integrations/git-hooks/install-hooks.sh'
+    };
+    let activeHarness = "opencode";
+    function renderHarness(k) {
+      activeHarness = k;
+      document.getElementById("harness-code").textContent = HARNESSES[k];
+    }
+    document.querySelectorAll(".h-tab").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".h-tab").forEach(b => b.setAttribute("aria-selected", String(b === btn)));
+        renderHarness(btn.dataset.h);
       });
+    });
+    document.getElementById("harness-box").addEventListener("click", () => {
+      copyText(HARNESSES[activeHarness], document.getElementById("harness-copy"));
+    });
+    renderHarness("opencode");
 
-      rawToggle.addEventListener("change", function () {
-        state.rawVisible = rawToggle.checked;
-        rawToggleLabel.classList.toggle("active", state.rawVisible);
-        renderAll();
+    // ---------- Blood Code Specimens ----------
+    const BLOOD_SNIPPETS = {
+      effects: `<span class="cm">// src/engine.blood — typed effects make the entire VCS testable in memory</span>
+pub fn scrub(repo: str, frame_id: u64, include_dropped: bool) -> ScrubResult
+    <mark>needs { std.sys.Fs, std.sys.Clock }</mark>
+    <mark>fails { ReelError }</mark>
+{
+    let meta = load_meta(repo)?
+    let lineage = build_lineage(meta.tracks, frame_id)?
+    replay_from_nearest_zstd_iframe(repo, lineage, include_dropped)
+}
+
+test "non-destructive drop &amp; recover across I-frame boundaries" {
+    <mark>provide { std.sys.MemFs, std.sys.Clock.Fixed }</mark> {
+        let _ = init("/repo", 4)?
+        let _ = cut_drop("/repo", 1, 3, 6, "agent rabbit hole")?
+        assert scrub("/repo", 7, false)?.files == expected_clean
+        assert scrub("/repo", 7, true)?.files  == expected_raw_tape
+    }
+}`,
+      prop: `<span class="cm">// src/engine_tests.blood — Blood shrinks any failing edit/drop sequence</span>
+test "prop: random drop and recover keeps raw tape lossless" (
+    seed: u64,
+    mut random: <mark>std.Tape</mark>,
+) {
+    <mark>provide { std.sys.MemFs, std.sys.Clock.Fixed }</mark> {
+        let _ = init("/repo", 8)?
+        let mut expected = ""
+        for _ in 0..random.pick(24) {
+            let ch = random.pick_ascii_letter()
+            expected.push(ch)
+            let _ = record("/repo", 1, "agent", "app.blood", expected.len() - 1, 0, ch, "patch")?
+        }
+        let lo = random.pick(12) + 1
+        let hi = lo + random.pick(8)
+        let _ = cut_drop("/repo", 1, lo, hi, "fuzz drop")?
+        let _ = cut_recover("/repo", 1, lo, hi, "fuzz recover")?
+        assert scrub("/repo", latest_id, false)?.files[0].content == expected
+    }
+}`,
+      watch: `<span class="cm">// src/engine.blood — set-and-forget black box (zero agent cooperation needed)</span>
+pub fn watch_once(repo: str, track_id: u64, actor: str) -> WatchPassResult
+    <mark>needs { std.sys.Fs, std.sys.Clock }</mark>
+    <mark>fails { ReelError }</mark>
+{
+    let disk_files = walk_workspace(repo)?          <span class="cm">// skips .git, .reel, binaries</span>
+    let prev = scrub(repo, head_frame, false)?
+    diff_and_append_patches(repo, track_id, actor, prev, disk_files)
+}
+
+<span class="cm">// One-command panic button — rewinds disk &amp; logs reversible intent</span>
+pub fn restore(repo: str, frame_id: u64, include_dropped: bool) -> RestoreResult
+    <mark>needs { std.sys.Fs, std.sys.Clock }</mark>
+    <mark>fails { ReelError }</mark>
+{
+    let snap = scrub(repo, frame_id, include_dropped)?
+    write_snapshot_to_disk(repo, snap.files)?
+    let _ = record_intent(repo, 1, "human", "restore to frame #\${frame_id}", "")?
+    RestoreResult { restored_frame: frame_id, files_written: snap.files.len() }
+}`
+    };
+    function renderBlood(k) {
+      document.getElementById("blood-code").innerHTML = BLOOD_SNIPPETS[k];
+    }
+    document.querySelectorAll(".b-tab").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".b-tab").forEach(b => b.setAttribute("aria-selected", String(b === btn)));
+        renderBlood(btn.dataset.b);
       });
-
-      document.querySelectorAll(".zoom-btn").forEach(function (btn) {
-        btn.addEventListener("click", function () {
-          state.zoom = btn.getAttribute("data-zoom");
-          document.querySelectorAll(".zoom-btn").forEach(function (b) {
-            b.classList.toggle("active", b === btn);
-          });
-          renderTracks();
-        });
-      });
-
-      renderAll();
-    })();
+    });
+    renderBlood("effects");
   </script>
 </body>
 </html>
